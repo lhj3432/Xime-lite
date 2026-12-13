@@ -1,4 +1,4 @@
-name: 合并txt词库文件
+name: 合并txt词库后发布Release
 
 on:
   workflow_dispatch:
