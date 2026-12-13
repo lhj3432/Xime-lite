@@ -9,7 +9,6 @@ import coil.memory.MemoryCache
 import com.kingzcheung.xime.data.InstalledItemStore
 import com.kingzcheung.xime.util.FileLogger
 import com.kingzcheung.xime.rime.RimeConfigHelper
-import com.kingzcheung.xime.model.ModelRuntime
 import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.settings.KeysConfigHelper
 import com.kingzcheung.xime.ui.keyboard.AppFonts
@@ -101,15 +100,12 @@ class XimeApplication : Application(), ImageLoaderFactory {
         SettingsPreferences.defaultKeyboardTheme = KeysConfigHelper.loadDefaultThemeId(this)
         SettingsPreferences.defaultDarkMode = KeysConfigHelper.loadDefaultDarkMode(this)
 
-        // 初始化模型运行时（内存管理 + 生命周期）
-        ModelRuntime.attach(this)
-
         preInitializeRimeEngine()
     }
     
     private fun preInitializeRimeEngine() {
-        // :inference 也会走 Application.onCreate；子进程若也开引擎，会抢不到 userdb 的 LOCK
-        // 并触发 RepairDB，把主进程正在写的 log 归档进 lost/，学习数据整段丢失
+        // 只在主进程开引擎：其它进程（如系统调用导致的重新 attach）若也开，会抢不到
+        // userdb 的 LOCK 并触发 RepairDB，把主进程正在写的 log 归档进 lost/，学习数据丢失
         if (getProcessName() != packageName || RimeEngine.isInitialized()) {
             return
         }

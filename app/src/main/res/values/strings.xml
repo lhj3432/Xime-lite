@@ -23,7 +23,6 @@
     <string name="s_buzhichidewenjianleixing">不支持的文件类型</string>
     <string name="s_beijingtudaorushibai">背景图导入失败</string>
     <string name="s_beijingtuyidaoru_rime_themes_p_634bd">背景图已导入 rime/themes/%1$s，配置模板已复制到剪贴板</string>
-    <string name="s_zhinenglianxiangmoxing">智能联想模型</string>
     <string name="s_tupian">图片%1$s</string>
     <string name="s_wenben">文本</string>
     <string name="s_tupianchaoguo_mb_weibaocundaoj_71361">图片超过 %1$sMB，未保存到剪贴板</string>
@@ -89,7 +88,7 @@
     <string name="s_shiyongzhong_bunengshanchu_yasuobao">使用中的方案集不能删除压缩包，请先切换到其他方案集</string>
     <string name="s_xitongneizhifangan">系统内置方案</string>
     <string name="s_lixianmoxing">离线模型</string>
-    <string name="s_lianxiang_shouxie_yuyinshibiem_92b32">离线联想模型（需手动放入 models 目录），清除后联想不可用</string>
+    <string name="s_lianxiang_shouxie_yuyinshibiem_92b32">旧版遗留的离线模型文件，已不再使用，可安全删除</string>
     <string name="s_fanganbianyihuancun">方案编译缓存</string>
     <string name="s_shurufangandebianyichanwuyuriz_09c3d">输入方案的编译产物与日志，清除后下次启动自动重建，不影响词库与自定义配置</string>
     <string name="s_fanganyuciku">方案与词库</string>
@@ -643,7 +642,6 @@
     <string name="s_shangcibeifen">上次备份：%1$s</string>
     <string name="s_haiweibeifen">还没有做过备份</string>
     <string name="s_daochudaoxiazaimulu">导出到系统下载目录</string>
-    <string name="s_moxing_offline_tishi">离线版本不含模型下载：请把模型文件放入应用私有目录 models/ 后再选择。</string>
     <string name="s_beifenciku">备份词库</string>
     <string name="s_beifenciku_shuoming">把导入词库、用户词库和快捷短语合并成一个词库文件（可直接在「导入词库」里重新导入），写入系统下载目录</string>
     <string name="s_meiyoukebeifendeciku">还没有可备份的词库：既没有导入的词库，也没有用户词库或快捷短语</string>

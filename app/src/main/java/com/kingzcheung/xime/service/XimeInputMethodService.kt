@@ -83,7 +83,6 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.kingzcheung.xime.MainActivity
-import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.ui.keyboard.KeyboardCallbacks
 import com.kingzcheung.xime.ui.keyboard.KeyboardLayoutState
 import com.kingzcheung.xime.viewmodel.KeyboardUiState
@@ -514,7 +513,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                     loadDarkModePreference()
                     applyWindowBackground()
                 }
-                SettingsPreferences.KEY_SMART_PREDICTION_ENABLED -> onPredictionSettingChanged()
                 SettingsPreferences.KEY_HARDWARE_KEYBOARD_DETECTION_ENABLED -> {
                     hasHardwareKeyboard = KeyboardShowGuard.hasPhysicalKeyboard(
                         resources.configuration,
@@ -529,17 +527,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         prefs.registerOnSharedPreferenceChangeListener(sharedPrefsListener)
     }
 
-    /** 设置驱动：智能联想开启时加载联想模型，关闭时卸载。 */
-    private fun onPredictionSettingChanged() {
-        val enabled = SettingsPreferences.isSmartPredictionEnabled(this)
-        if (enabled) {
-            serviceScope.launch(Dispatchers.IO) {
-                com.kingzcheung.xime.association.AssociationManager.initialize(this@XimeInputMethodService)
-            }
-        } else {
-            com.kingzcheung.xime.association.AssociationManager.release()
-        }
-    }
     
     private fun saveDarkModePreference(mode: Int) {
         SettingsPreferences.setDarkMode(this, mode)
@@ -2333,7 +2320,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         _viewModelStore.clear()
         feedbackManager.release()
         rimeEngine.destroy()
-        AssociationManager.release()
+        AssociationService.release()
         serviceScope.cancel()
         keyProcessingDispatcher.close()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
@@ -2621,7 +2608,6 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
         if (isChineseMode) {
             predictionManager.appendCommittedText(text)
-            predictionManager.recordInput(text)
         }
     }
 

@@ -29,7 +29,6 @@ object SettingsPreferences {
     private const val KEY_VIBRATION_INTENSITY = "vibration_intensity"
     private const val KEY_KEYBOARD_THEME = "keyboard_theme"
     
-    const val KEY_SMART_PREDICTION_ENABLED = "smart_prediction_enabled"
     private const val KEY_PREDICTION_SELECTED_MODEL = "prediction_selected_model"
     private const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
     private const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
@@ -380,13 +379,7 @@ object SettingsPreferences {
     }
 
     
-    fun isSmartPredictionEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SMART_PREDICTION_ENABLED, false)
-    }
     
-    fun setSmartPredictionEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_SMART_PREDICTION_ENABLED, enabled).apply()
-    }
     
     fun getPredictionSelectedModel(context: Context): String {
         return getPrefs(context).getString(KEY_PREDICTION_SELECTED_MODEL, "predictive-text-small")

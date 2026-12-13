@@ -2,7 +2,7 @@
 
 基于 [Xime](https://github.com/ximeiorg/Xime) 的 `v3.6.0-alpha.6` 改出的**纯离线精简版安卓输入法**。源码即本仓库根目录，`app/` 是主模块。
 
-- 当前版本：**3.6.6-lite**（`versionName 3.6.6-lite` / `versionCode 20261211`）
+- 当前版本：**3.6.8-lite**（`versionName 3.6.8-lite` / `versionCode 20261214`）
 - 包名：`com.shurufa.ximelite`，应用名「输入法」
 - 架构：仅 `arm64-v8a`；minSdk 28 / targetSdk 35 / compileSdk 37
 - 安装包：[Releases](https://github.com/lhj3432/Xime-lite/releases)（R8 混淆 + 资源优化，V2 签名）
@@ -41,6 +41,8 @@
 - 删除手写、五笔、笔画输入及相关模型、UI、设置
 - 删除离线语音识别（STT）与 `RECORD_AUDIO` 权限
 - 删除五个设置页：插件管理、智能联想、智能纠错、模型管理、语音转文本
+- 删除智能联想整条链路（中文下一词预测）：MNN 推理与 `mnn_jni`、`:inference` 独立进程、`files/models` 模型、`libmnn_jni.so`（安装包 -2.5 MB）
+- 英文前缀联想保留：`TrieAssociationEngine` + `assets/english_trie.bin`，不依赖模型
 - 配色精简，仅保留少量内置主题
 
 **键盘与面板**
@@ -54,12 +56,21 @@
 - 快捷发送面板编辑后无法保存：修复 Compose `AndroidView.update` 每次重组把输入框重置回初值的问题，并让键盘回车键在表单态优先提交表单而不是发给宿主应用
 - 日志不留空文件：应用与原生崩溃日志都改为首次真正落盘时才建文件
 
+**设置与存储**
+
+- 「关于 → 存储空间」按类目统计：方案与词库、方案编译缓存、剪贴板、日志、缓存、其他数据
+- 统计改为**一次遍历** `files/`：原先每个类目各扫一遍再整体扫一遍，rime 这种大目录被重复统计两遍
+- 清理真实生效：清空剪贴板后 `wal_checkpoint(TRUNCATE)` + `VACUUM` 真正缩回文件；清日志按活跃文件删，不再跨零点误删；返回该页自动重新统计
+- 剪贴板数据库按 `getDatabasePath("xime.db")` 计入，不再漏算（旧版总占用偏小）
+
 ---
 
 ## 更新日志
 
 | 版本 | 内容 |
 | --- | --- |
+| 3.6.8-lite | 删除智能联想（MNN 推理、`:inference` 进程、模型文件、`libmnn_jni.so`，包体 -1.1 MB）；存储空间改单次遍历；导出不再打包空 `plugins/`；补齐 50 条兜底文案并加一致性单测（1024 例全绿） |
+| 3.6.7-lite | 修复存储空间统计与清理：数据库路径算错导致总占用偏小、清空剪贴板不缩文件、清日志跨零点误删、去掉已废弃的插件类目 |
 | 3.6.6-lite | 「备份词库」范围扩到导入词库 + 用户词库 + 快捷短语；符号面板最近使用支持长按删单条、一键清空 |
 | 3.6.5-lite | 「立即备份」改名「备份全部数据」；新增「备份词库」；符号面板有记录时默认进「最近使用」 |
 | 3.6.4-lite | 修复导入多个词库时报错（部署期 packs 被旧记录覆盖、librime 多 packs 音节集被搬空） |
@@ -102,7 +113,7 @@ git submodule update --init --recursive
 
 ## 子模块
 
-`app/src/main/jni/` 下的 `MNN`、`librime`、`librime-lua`、`librime-lua-deps`、`librime-octagram`、`librime-predict`、`snappy` 均为 git submodule，见 `.gitmodules`。
+`app/src/main/jni/` 下的 `MNN`（精简版不再编译，仅目录保留）、`librime`、`librime-lua`、`librime-lua-deps`、`librime-octagram`、`librime-predict`、`snappy` 均为 git submodule，见 `.gitmodules`。
 
 ---
 

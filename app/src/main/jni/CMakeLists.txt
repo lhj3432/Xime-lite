@@ -183,50 +183,9 @@ include(Rime)
 # 编译 JNI 库
 add_subdirectory(librime_jni)
 
-# MNN：联想词预测推理（迁移期与 ONNX Runtime 并存，迁移完成后可下线 ORT 的联想法）
-# MNN 以源码内嵌（app/src/main/jni/MNN），只编译 CPU 后端的最小集合。
-set(MNN_SOURCE_DIR "${CMAKE_SOURCE_DIR}/MNN")
-if(EXISTS "${MNN_SOURCE_DIR}/CMakeLists.txt")
-    set(MNN_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-    set(MNN_SEP_BUILD OFF CACHE BOOL "" FORCE)
-    set(MNN_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-    set(MNN_BUILD_CONVERTER OFF CACHE BOOL "" FORCE)
-    set(MNN_BUILD_DEMO OFF CACHE BOOL "" FORCE)
-    set(MNN_BUILD_TRAIN OFF CACHE BOOL "" FORCE)
-    set(MNN_BUILD_QUANTOOLS OFF CACHE BOOL "" FORCE)
-    set(MNN_BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
-    set(MNN_BUILD_LLM OFF CACHE BOOL "" FORCE)
-    # OpenCL（GPU）：默认关闭。实测三个模型 GPU 都更慢（联想 1.6→3.6ms、
-    # 手写 2.3→4.2ms、ASR encoder 18→900ms），且每个 .so 多 2.5MB、手写建 session
-    # 多 1.8s（OpenCL kernel 编译）。想复测把下面改成 ON（还需 AndroidManifest 里的
-    # uses-native-library 才能 dlopen 厂商 libOpenCL.so），后端开关见 mnn_backend.h。
-    set(MNN_OPENCL OFF CACHE BOOL "" FORCE)
-    set(MNN_VULKAN OFF CACHE BOOL "" FORCE)
-    set(MNN_USE_SSE OFF CACHE BOOL "" FORCE)
-    set(MNN_LOW_MEMORY ON CACHE BOOL "" FORCE)
-    set(MNN_JNI OFF CACHE BOOL "" FORCE)
-    # 官方 Android 建议：ARM82 开（precision=Low 时在 ARMv8.2+ 启用 fp16），日志走 logcat，
-    # bf16 不启用（本模型用不上，且会让包体变大）
-    set(MNN_ARM82 ON CACHE BOOL "" FORCE)
-    set(MNN_USE_LOGCAT ON CACHE BOOL "" FORCE)
-    set(MNN_SUPPORT_BF16 OFF CACHE BOOL "" FORCE)
-    add_subdirectory(MNN MNN_build)
+# MNN（联想模型推理）已随「智能联想」整条链路移除：精简版没有模型来源，也没有
+# 开关入口，保留 2.5 MB 的 libmnn_jni.so 只是白占体积。
+# 如需恢复中文下一词预测，从上游 Xime 取回 MNN 目录、mnn_jni 目标、:inference
+# 进程与 ModelRuntime 即可。
 
-    add_library(mnn_jni SHARED
-        mnn_jni.cc
-        mnn_channel_api.cc
-    )
-    target_include_directories(mnn_jni PRIVATE
-        ${MNN_SOURCE_DIR}/include
-        ${CMAKE_CURRENT_SOURCE_DIR}
-    )
-    target_compile_definitions(mnn_jni PRIVATE "XIME_MNN_OPENCL=$<BOOL:${MNN_OPENCL}>")
-    target_link_libraries(mnn_jni
-        MNN
-        log
-    )
-    target_link_options(mnn_jni PRIVATE "-Wl,-z,max-page-size=16384")
-else()
-    message(WARNING "MNN source not found at ${MNN_SOURCE_DIR}: mnn_jni 不产出，联想/手写走纯 Kotlin 兜底")
-endif()
 

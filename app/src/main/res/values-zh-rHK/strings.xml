@@ -23,7 +23,6 @@
     <string name="s_buzhichidewenjianleixing">不支援的檔案類型</string>
     <string name="s_beijingtudaorushibai">背景圖匯入失敗</string>
     <string name="s_beijingtuyidaoru_rime_themes_p_634bd">背景圖已匯入 rime/themes/%1$s，配置模板已複製到剪貼簿</string>
-    <string name="s_zhinenglianxiangmoxing">智能聯想模型</string>
     <string name="s_tupian">圖片%1$s</string>
     <string name="s_wenben">文本</string>
     <string name="s_tupianchaoguo_mb_weibaocundaoj_71361">圖片超過 %1$sMB，未儲存到剪貼簿</string>

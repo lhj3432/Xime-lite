@@ -155,15 +155,7 @@ object RimeExportManager {
                         zos.write(bytes)
                         zos.closeEntry()
                     }
-                    val pluginsDir = File(context.filesDir, "plugins")
-                    pluginsDir.walkTopDown().forEach { file ->
-                        if (file.isDirectory) return@forEach
-                        val entryName = BackupManager.META_PREFIX + "plugins/" +
-                            file.relativeTo(pluginsDir).path.replace('\\', '/')
-                        zos.putNextEntry(ZipEntry(entryName))
-                        file.inputStream().use { it.copyTo(zos) }
-                        zos.closeEntry()
-                    }
+                    // 插件运行时已从精简版删除，files/plugins 不再有内容，跳过这段遍历
                     // 用户给当前方案集单独导入的文件（.schema.yaml / .dict.yaml 等）
                     val overlayDir = File(context.filesDir, "scheme-overlay")
                     overlayDir.walkTopDown().forEach { file ->

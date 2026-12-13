@@ -66,12 +66,6 @@
                 android:resource="@xml/filepaths" />
         </provider>
         
-        <!-- AI 模型推理服务（独立进程，crash 不影响 IME） -->
-        <service
-            android:name=".service.InferenceService"
-            android:exported="false"
-            android:process=":inference" />
-        
     </application>
 
 </manifest>

@@ -3,7 +3,6 @@ package com.kingzcheung.xime.service
 import android.util.Log
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
-import com.kingzcheung.xime.association.AssociationManager
 import com.kingzcheung.xime.service.CandidateAction
 import com.kingzcheung.xime.keyboard.OverlayRoute
 import com.kingzcheung.xime.rime.RimeCandidate
@@ -972,12 +971,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
             committedText.isNotEmpty()
         }
         if (isFullCommit) {
-            if (SettingsPreferences.isSmartPredictionEnabled(service) && selectedCandidate != null && AssociationManager.isInitialized()) {
-                if (service.predictionManager.lastCommittedText.isNotEmpty()) {
-                    val lastChar = service.predictionManager.lastCommittedText.last().toString()
-                    service.predictionManager.recordInputPair(lastChar, selectedCandidate)
-                }
-            }
             // T9 full commit：以用户点选的候选词文本为权威上屏文本；
             // 非 T9 仍用 RIME committedText（可能含简繁转换等处理）。
             val textToMerge = if (isT9 && selectedCandidate != null) {
@@ -1360,13 +1353,6 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
 
             val committedText = service.rimeEngine.commit()
             if (committedText.isNotEmpty()) {
-                // 智能联想记录（对齐候选栏点选路径，以引擎实际返回文本为准）
-                if (SettingsPreferences.isSmartPredictionEnabled(service) && AssociationManager.isInitialized()) {
-                    if (service.predictionManager.lastCommittedText.isNotEmpty()) {
-                        val lastChar = service.predictionManager.lastCommittedText.last().toString()
-                        service.predictionManager.recordInputPair(lastChar, committedText)
-                    }
-                }
                 withContext(Dispatchers.Main) {
                     service.commitText(committedText)
                     service.candidateState.value = service.candidateState.value.copy(

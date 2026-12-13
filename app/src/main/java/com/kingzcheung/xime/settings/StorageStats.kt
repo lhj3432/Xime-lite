@@ -6,7 +6,6 @@ import com.kingzcheung.xime.i18n.tr
 
 import android.content.Context
 import com.kingzcheung.xime.scheme.SchemeFiles
-import com.kingzcheung.xime.clipboard.ClipboardImageStore
 import com.kingzcheung.xime.clipboard.ClipboardManager
 import com.kingzcheung.xime.util.FileLogger
 import java.io.File
@@ -77,10 +76,6 @@ object StorageStats {
             .filter { it.exists() }
     }
 
-    /** 剪贴板图片目录（files/clipboard_images）。 */
-    fun clipboardImagesDir(context: Context): File =
-        ClipboardImageStore.rootDirOf(context.filesDir)
-
     // ── 统计 ──
 
     /** 递归统计目录大小；目录不存在返回 0。 */
@@ -90,21 +85,47 @@ object StorageStats {
         return dir.listFiles()?.sumOf { directorySize(it) } ?: 0L
     }
 
+    /**
+     * 一次遍历 filesDir，按一级子目录名汇总字节数。
+     *
+     * 早先是每个类目各走一遍（models/rime/market/clipboard_images/logs）+ 最后再整个
+     * filesDir 走一遍算 otherSize，rime 这种大目录因此被重复扫两遍；改成单次遍历后
+     * 打开存储空间页的 IO 从 6 遍降到 1 遍。
+     */
+    private fun scanTopLevel(root: File?): Map<String, Long> {
+        if (root == null || !root.exists()) return emptyMap()
+        val result = HashMap<String, Long>()
+        val stack = ArrayDeque<Pair<File, String>>()
+        root.listFiles()?.forEach { child ->
+            if (child.isDirectory) stack.addLast(child to child.name)
+            else result.merge(child.name, child.length(), Long::plus)
+        }
+        while (stack.isNotEmpty()) {
+            val (dir, top) = stack.removeLast()
+            dir.listFiles()?.forEach { child ->
+                if (child.isDirectory) stack.addLast(child to top)
+                else result.merge(top, child.length(), Long::plus)
+            }
+        }
+        return result
+    }
+
     /** 汇总各类目占用（IO 耗时，须在后台线程调用）。 */
     fun collectCategories(context: Context): List<Category> {
-        val modelsSize = directorySize(modelsDir(context))
-        val rimeSize = directorySize(rimeDir(context))
+        val filesBuckets = scanTopLevel(context.filesDir)
+        val modelsSize = filesBuckets["models"] ?: 0L
+        val rimeSize = filesBuckets["rime"] ?: 0L
         val buildSize = directorySize(rimeBuildDir(context)) + directorySize(rimeLogsDir(context))
-        val marketSize = directorySize(marketDir(context))
+        val marketSize = filesBuckets["market"] ?: 0L
         // 剪贴板类目 = Room 库文件 + 图片文件（files/clipboard_images）；
         // 不并入的话图片目录会落进 otherSize（不可清理的"其他数据"）
         val clipboardSize = databaseFiles(context).sumOf { it.length() } +
-            directorySize(clipboardImagesDir(context))
-        val logsSize = directorySize(logsDir(context))
+            (filesBuckets["clipboard_images"] ?: 0L)
+        val logsSize = filesBuckets["logs"] ?: 0L
         val cacheSize = directorySize(context.cacheDir)
 
         val accounted = modelsSize + rimeSize + marketSize + clipboardSize + logsSize
-        val otherSize = (directorySize(context.filesDir) - accounted).coerceAtLeast(0L)
+        val otherSize = (filesBuckets.values.sum() - accounted).coerceAtLeast(0L)
 
         val categories = mutableListOf<Category>()
         // 模型与方案安装包只有部分人才有，0 字节时整行不出现，避免一屏「0 B」
