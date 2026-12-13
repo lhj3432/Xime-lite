@@ -1,4 +1,4 @@
-name: 合并txt词库后上传最终Release
+name: 合并txt词库文件
 
 on:
   workflow_dispatch:
@@ -28,7 +28,55 @@ jobs:
           OUTPUT_FILE: ${{ inputs.output_file }}
         run: |
           python3 << 'PYEOF'
-          # ...（合并去重逻辑保持不变，略）
+          import os, sys, re
+
+          source_dir = os.environ["SOURCE_DIR"]
+          output_file = os.environ["OUTPUT_FILE"]
+
+          if not os.path.isdir(source_dir):
+              print(f"Source directory not found: {source_dir}", file=sys.stderr)
+              sys.exit(1)
+
+          hanzi_re = re.compile(r"^[\u4e00-\u9fff\u3400-\u4dbf]+")
+
+          best = {}
+
+          for root, _, files in os.walk(source_dir):
+              for name in sorted(files):
+                  if not name.endswith(".txt"):
+                      continue
+                  path = os.path.join(root, name)
+                  with open(path, "r", encoding="utf-8") as f:
+                      for raw in f:
+                          line = raw.strip()
+                          if not line or line.startswith("#"):
+                              continue
+
+                          parts = line.split()
+                          if len(parts) < 3:
+                              continue
+                          try:
+                              freq = int(parts[-1])
+                          except ValueError:
+                              continue
+
+                          m = hanzi_re.match(line)
+                          if not m:
+                              continue
+                          key = m.group(0)
+
+                          if key not in best or freq > best[key][0]:
+                              best[key] = (freq, line)
+
+          output_lines = [line for _, line in best.values()]
+
+          os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
+          with open(output_file, "w", encoding="utf-8") as f:
+              f.write("\n".join(output_lines))
+              if output_lines:
+                  f.write("\n")
+
+          print(f"Merged {len(output_lines)} entries into {output_file}")
           PYEOF
 
       - name: Commit and push
@@ -43,44 +91,54 @@ jobs:
             git push
           fi
 
-      - name: Resolve latest release tag (include pre-release & draft)
+      - name: Resolve latest release tag (include pre-release, exclude draft)
         id: latest_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 列出最近的 releases，取第一个非 draft 的（包括 pre-release）
-          # --limit 1 配合 jq 挑选第一个 draft=false 的条目
-          TAG=$(gh release list --limit 20 --json tagName,isDraft \
+          TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 30 \
+            --json tagName,isDraft \
             --jq 'map(select(.isDraft == false)) | .[0].tagName // empty')
           if [ -z "$TAG" ]; then
-            echo "没有找到可用的 Release（全部为草稿或不存在）"
-            echo "tag_name=" >> "$GITHUB_OUTPUT"
-            exit 1   # 明确失败，而不是静默跳过
+            echo "::error::没有找到可用的 Release（全部为草稿或不存在）"
+            exit 1
           fi
           echo "使用 Release: $TAG"
           echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Upload asset to release
-        if: steps.latest_release.outputs.tag_name != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ steps.latest_release.outputs.tag_name }}
           ASSET_PATH: ${{ inputs.output_file }}
         run: |
-          gh release upload "$TAG_NAME" "$ASSET_PATH" --clobber
+          echo "上传 $ASSET_PATH 到 Release $TAG_NAME"
+          gh release upload "$TAG_NAME" "$ASSET_PATH" \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Verify asset was actually attached
-        if: steps.latest_release.outputs.tag_name != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ steps.latest_release.outputs.tag_name }}
-          EXPECTED_NAME: $(basename "${{ inputs.output_file }}")
+          OUTPUT_FILE: ${{ inputs.output_file }}
         run: |
-          ASSETS=$(gh release view "$TAG_NAME" --json assets \
-            --jq '.assets[].name')
+          # 注意：basename 必须在 run 里执行，不能在 env 里赋值
+          EXPECTED_NAME=$(basename "$OUTPUT_FILE")
+          echo "预期附件名: $EXPECTED_NAME"
+
+          ASSETS=$(gh release view "$TAG_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name')
+
+          echo "Release $TAG_NAME 当前附件："
+          if [ -z "$ASSETS" ]; then
+            echo "  (无)"
+          else
+            echo "$ASSETS" | sed 's/^/  /'
+          fi
+
           if ! echo "$ASSETS" | grep -qxF "$EXPECTED_NAME"; then
-            echo "附件 $EXPECTED_NAME 未出现在 Release $TAG_NAME 中"
-            echo "当前附件列表：$ASSETS"
+            echo "::error::附件 $EXPECTED_NAME 未出现在 Release $TAG_NAME 中"
             exit 1
           fi
-          echo "附件 $EXPECTED_NAME 已确认附加到 $TAG_NAME"
+          echo "✓ 附件 $EXPECTED_NAME 已确认附加到 $TAG_NAME"
