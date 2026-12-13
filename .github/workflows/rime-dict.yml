@@ -37,10 +37,9 @@ jobs:
               print(f"Source directory not found: {source_dir}", file=sys.stderr)
               sys.exit(1)
 
-          # 提取行首汉字的正则：匹配从行首开始的一个或多个汉字
           hanzi_re = re.compile(r"^[\u4e00-\u9fff\u3400-\u4dbf]+")
 
-          best = {}  # key: 行首汉字, value: (词频, 整行内容)
+          best = {}
 
           for root, _, files in os.walk(source_dir):
               for name in sorted(files):
@@ -53,7 +52,6 @@ jobs:
                           if not line or line.startswith("#"):
                               continue
 
-                          # 词频是行内最后一个 token 的整数
                           parts = line.split()
                           if len(parts) < 3:
                               continue
@@ -62,7 +60,6 @@ jobs:
                           except ValueError:
                               continue
 
-                          # 行首汉字作为分组键
                           m = hanzi_re.match(line)
                           if not m:
                               continue
@@ -71,7 +68,6 @@ jobs:
                           if key not in best or freq > best[key][0]:
                               best[key] = (freq, line)
 
-          # 保持首次出现的顺序输出
           output_lines = [line for _, line in best.values()]
 
           os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
@@ -96,3 +92,23 @@ jobs:
             git commit -m "chore: merge and deduplicate rime dictionary [skip ci]"
             git push
           fi
+
+      - name: Get latest release tag
+        id: latest_release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const release = await github.rest.repos.getLatestRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+            });
+            core.setOutput('tag_name', release.data.tag_name);
+
+      - name: Upload asset to latest release
+        if: steps.latest_release.outputs.tag_name != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.latest_release.outputs.tag_name }}
+          ASSET_PATH: ${{ inputs.output_file }}
+        run: |
+          gh release upload "$TAG_NAME" "$ASSET_PATH" --clobber
