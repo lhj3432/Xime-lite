@@ -8,6 +8,7 @@ import android.content.Context
 import com.kingzcheung.xime.scheme.SchemeFiles
 import com.kingzcheung.xime.clipboard.ClipboardManager
 import com.kingzcheung.xime.data.db.XimeDatabase
+import com.kingzcheung.xime.dictionary.ImportedDictManager
 import com.kingzcheung.xime.util.FileLogger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -20,8 +21,9 @@ import java.util.Locale
  * 类目语义（清除安全性从高到低）：
  * - cache        cacheDir 整体（图片/临时下载缓存），清除后按需重建
  * - logs         filesDir/logs（保留 FileLogger 当日活跃文件，其句柄仍被持有）
- * - schema_cache rime/build 编译产物 + rime/logs；清除后复位部署标记，
- *                下次启动 ensureDeployment 自动全量重建，词库/自定义配置不受影响
+ * - schema_cache rime/build 编译产物 + rime/logs；保留已导入词库的 <id>.table.bin
+ *                （否则「词库管理」会把已启用词库显示成未编译，重建代价也高），
+ *                其余产物下次启动 ensureDeployment 按缺失自动重建
  * - clipboard    剪贴板条目内容（文本按 LENGTH(text) 累加）+ filesDir/clipboard_images 图片文件；
  *                数据库文件本身（xime.db*，与导入词库元数据、快捷发送同库同表）不算在这里，
  *                而是并进 other，否则空历史也会显示非 0、增删快捷短语还会让数字乱跳；
@@ -215,6 +217,15 @@ object StorageStats {
 
     fun totalSize(categories: List<Category>): Long = categories.sumOf { it.sizeBytes }
 
+    /**
+     * 实际可清理的合计字节：只累加 [Category.clearable] 的类目。
+     *
+     * 页面上「可清理占用」用这个值——用户真正能释放的就是这些；方案与词库、
+     * 其他数据（含数据库文件）不可清理，不计入。
+     */
+    fun clearableSize(categories: List<Category>): Long =
+        categories.sumOf { if (it.clearable) it.sizeBytes else 0L }
+
     // ── 清除 ──
 
     /**
@@ -269,8 +280,27 @@ object StorageStats {
      * build 被清空后，下一次 ensureDeployment 会因产物缺失自动升级为 fullCheck 维护，
      * 不需要额外的部署标记。
      */
-    private fun clearSchemaCache(context: Context): Boolean =
-        deleteContents(rimeBuildDir(context)) && deleteContents(rimeLogsDir(context))
+    private suspend fun clearSchemaCache(context: Context): Boolean {
+        val keep = importedDictTables(context)
+        var ok = true
+        // 已导入词库的 <id>.table.bin 必须留着：
+        // 1)「词库管理」页正是按这个文件判定「已编译」，一起删会让已启用的词库瞬间变成
+        //    未编译（用户以为词库坏了）；2) 重建要整本重编，大词库几分钟且可能内存不足。
+        // 剩下的方案产物（prism/schema/内置词典表）下次启动会因缺失自动重建，成本很低。
+        rimeBuildDir(context).listFiles()?.forEach { file ->
+            if (file.name in keep) return@forEach
+            if (!file.deleteRecursively()) ok = false
+        }
+        return deleteContents(rimeLogsDir(context)) && ok
+    }
+
+    /** 已导入词库对应的编译表文件名（保留清单）。 */
+    private suspend fun importedDictTables(context: Context): Set<String> =
+        runCatching {
+            ImportedDictManager.list(context)
+                .map { "${it.id}.table.bin" }
+                .toSet()
+        }.getOrDefault(emptySet())
 
     private fun clearLogs(context: Context): Boolean {
         // 正在写的文件被 FileLogger 持有句柄：删掉既不会释放空间，新日志也会丢。

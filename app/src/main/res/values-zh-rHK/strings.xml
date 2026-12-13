@@ -90,7 +90,7 @@
     <string name="s_lixianmoxing">離線模型</string>
     <string name="s_lianxiang_shouxie_yuyinshibiem_92b32">離線聯想模型，清除後需重新下載</string>
     <string name="s_fanganbianyihuancun">方案編譯快取</string>
-    <string name="s_shurufangandebianyichanwuyuriz_09c3d">輸入方案的編譯產物與日誌，清除後下次啟動自動重建，不影響詞庫與自訂配置</string>
+    <string name="s_shurufangandebianyichanwuyuriz_09c3d">输入方案的编译产物与日志；已导入词库的编译结果会保留，其余下次启动自动重建</string>
     <string name="s_fanganyuciku">方案與詞庫</string>
     <string name="s_yianzhuangfangan_yonghucikuyuz_4ff01">已安裝方案、用戶詞庫與自訂配置，暫不支援一鍵清理</string>
     <string name="s_chajian">插件</string>
@@ -513,6 +513,13 @@
     <string name="s_wanchengshezhi">完成設定</string>
     <string name="s_qingli">清理%1$s</string>
     <string name="s_qingli_2">清理</string>
+    <string name="s_keqinglizhanyong">可清理占用</string>
+    <string name="s_keqinglizhanyong_shuoming">自动汇总所有可清理项；词库、个人配置等不可清理内容不计入</string>
+    <string name="s_yijianqingli">一键清理</string>
+    <string name="s_yijianqingli_queren">将清理方案编译缓存、图片与临时缓存、运行日志、剪贴板历史、已下载方案包与遗留模型文件。词库、个人配置与输入方案不受影响。</string>
+    <string name="s_yijianqingli_wancheng">已清理 %1$d 项，释放 %2$s</string>
+    <string name="s_zanwukeqinglineirong">暂无可清理内容</string>
+    <string name="s_gongzhanyong">共占用 %1$s</string>
     <string name="s_shujumuluzhanyong">數據目錄佔用</string>
     <string name="s_zhengzaisaomiao">正在掃描…</string>
     <string name="s_jintongjiyingyongshujumulu_buh_06782">僅統計應用程式資料目錄，不含應用程式本體</string>

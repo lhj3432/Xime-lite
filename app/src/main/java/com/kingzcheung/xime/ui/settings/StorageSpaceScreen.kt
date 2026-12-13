@@ -66,9 +66,10 @@ import com.kingzcheung.xime.settings.StorageStats
 import com.kingzcheung.xime.viewmodel.StorageSpaceViewModel
 
 /**
- * 存储空间（设置 → 关于 → 存储空间）：分类统计数据目录占用并提供分类清除，
- * 低风险数据（缓存/日志/编译缓存/模型/剪贴板）就地清理，需谨慎操作的数据
- * （插件/方案词库）只统计并引导到对应管理页。
+ * 存储空间（设置 → 关于 → 存储空间）：分类统计数据目录占用。
+ *
+ * 顶部卡片展示的是「可清理占用」——只有能就地清掉的类目才计入合计，方案与词库、
+ * 其他数据（含数据库文件）不进这个数；卡片里再给「一键清理」按顺序清掉所有可清理项。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +83,7 @@ fun StorageSpaceScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
 
     var pendingClear by remember { mutableStateOf<StorageStats.Category?>(null) }
+    var pendingClearAll by remember { mutableStateOf(false) }
 
     // 从插件/方案等页面返回后数字可能已经变了，回到前台就重新扫一次
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -115,6 +117,25 @@ fun StorageSpaceScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingClear = null }) { Text(tr(R.string.s_quxiao)) }
+            }
+        )
+    }
+
+    if (pendingClearAll) {
+        AlertDialog(
+            onDismissRequest = { pendingClearAll = false },
+            title = { Text(tr(R.string.s_yijianqingli)) },
+            text = { Text(tr(R.string.s_yijianqingli_queren)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.clearAll()
+                        pendingClearAll = false
+                    }
+                ) { Text(tr(R.string.s_qingli_2)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearAll = false }) { Text(tr(R.string.s_quxiao)) }
             }
         )
     }
@@ -155,7 +176,7 @@ fun StorageSpaceScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(
-                            text = tr(R.string.s_shujumuluzhanyong),
+                            text = tr(R.string.s_keqinglizhanyong),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -171,18 +192,54 @@ fun StorageSpaceScreen(
                                 )
                             }
                         } else {
+                            val clearable = StorageStats.clearableSize(list)
                             Text(
-                                text = Formatter.formatFileSize(context, StorageStats.totalSize(list)),
+                                text = Formatter.formatFileSize(context, clearable),
                                 fontSize = 24.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = tr(R.string.s_jintongjiyingyongshujumulu_buh_06782),
+                                text = tr(
+                                    R.string.s_gongzhanyong,
+                                    Formatter.formatFileSize(context, StorageStats.totalSize(list)),
+                                ),
                                 fontSize = 12.sp,
                                 color = settingsSecondaryColor()
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tr(R.string.s_keqinglizhanyong_shuoming),
+                                fontSize = 12.sp,
+                                color = settingsSecondaryColor(),
+                                lineHeight = 16.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    enabled = cleaningId == null && clearable > 0,
+                                    onClick = { pendingClearAll = true },
+                                ) {
+                                    if (cleaningId == StorageSpaceViewModel.CLEAR_ALL_ID) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(tr(R.string.s_zhengzaisaomiao))
+                                    } else {
+                                        Text(tr(R.string.s_yijianqingli))
+                                    }
+                                }
+                                if (clearable == 0L) {
+                                    Text(
+                                        text = tr(R.string.s_zanwukeqinglineirong),
+                                        fontSize = 12.sp,
+                                        color = settingsSecondaryColor()
+                                    )
+                                }
+                            }
                         }
                     }
                 }

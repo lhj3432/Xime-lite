@@ -90,7 +90,7 @@
     <string name="s_lixianmoxing">离线模型</string>
     <string name="s_lianxiang_shouxie_yuyinshibiem_92b32">旧版遗留的离线模型文件，已不再使用，可安全删除</string>
     <string name="s_fanganbianyihuancun">方案编译缓存</string>
-    <string name="s_shurufangandebianyichanwuyuriz_09c3d">输入方案的编译产物与日志，清除后下次启动自动重建，不影响词库与自定义配置</string>
+    <string name="s_shurufangandebianyichanwuyuriz_09c3d">输入方案的编译产物与日志；已导入词库的编译结果会保留，其余下次启动自动重建</string>
     <string name="s_fanganyuciku">方案与词库</string>
     <string name="s_yianzhuangfangan_yonghucikuyuz_4ff01">已安装方案、用户词库与自定义配置，暂不支持一键清理</string>
     <string name="s_chajian">插件</string>
@@ -516,6 +516,13 @@
     <string name="s_wanchengshezhi">完成设置</string>
     <string name="s_qingli">清理%1$s</string>
     <string name="s_qingli_2">清理</string>
+    <string name="s_keqinglizhanyong">可清理占用</string>
+    <string name="s_keqinglizhanyong_shuoming">自动汇总所有可清理项；词库、个人配置等不可清理内容不计入</string>
+    <string name="s_yijianqingli">一键清理</string>
+    <string name="s_yijianqingli_queren">将清理方案编译缓存、图片与临时缓存、运行日志、剪贴板历史、已下载方案包与遗留模型文件。词库、个人配置与输入方案不受影响。</string>
+    <string name="s_yijianqingli_wancheng">已清理 %1$d 项，释放 %2$s</string>
+    <string name="s_zanwukeqinglineirong">暂无可清理内容</string>
+    <string name="s_gongzhanyong">共占用 %1$s</string>
     <string name="s_shujumuluzhanyong">数据目录占用</string>
     <string name="s_zhengzaisaomiao">正在扫描…</string>
     <string name="s_jintongjiyingyongshujumulu_buh_06782">应用数据与缓存目录，不含应用本体</string>
