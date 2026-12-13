@@ -20,12 +20,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.twotone.Archive
 import androidx.compose.material.icons.twotone.CloudDownload
 import androidx.compose.material.icons.twotone.DataObject
 import androidx.compose.material.icons.twotone.Description
-import androidx.compose.material.icons.twotone.Extension
 import androidx.compose.material.icons.twotone.Folder
 import androidx.compose.material.icons.twotone.Memory
 import androidx.compose.material.icons.twotone.Schedule
@@ -46,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +54,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kingzcheung.xime.settings.StorageStats
@@ -80,6 +82,16 @@ fun StorageSpaceScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
 
     var pendingClear by remember { mutableStateOf<StorageStats.Category?>(null) }
+
+    // 从插件/方案等页面返回后数字可能已经变了，回到前台就重新扫一次
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(message) {
         if (message != null) {
@@ -224,14 +236,7 @@ fun StorageSpaceScreen(
                                     fontSize = 14.sp,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (category.navigable) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else if (category.clearable) {
+                                if (category.clearable) {
                                     TextButton(
                                         enabled = cleaningId == null,
                                         onClick = { pendingClear = category }
@@ -260,7 +265,6 @@ private fun categoryIcon(id: String): ImageVector = when (id) {
     StorageStats.ID_SCHEMA_CACHE -> Icons.TwoTone.CloudDownload
     StorageStats.ID_SCHEMAS -> Icons.TwoTone.Description
     StorageStats.ID_MARKET_PACKAGES -> Icons.TwoTone.Archive
-    StorageStats.ID_PLUGINS -> Icons.TwoTone.Extension
     StorageStats.ID_CLIPBOARD -> Icons.TwoTone.Widgets
     StorageStats.ID_LOGS -> Icons.TwoTone.Schedule
     StorageStats.ID_CACHE -> Icons.TwoTone.Folder

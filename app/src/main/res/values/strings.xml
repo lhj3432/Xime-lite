@@ -89,7 +89,7 @@
     <string name="s_shiyongzhong_bunengshanchu_yasuobao">使用中的方案集不能删除压缩包，请先切换到其他方案集</string>
     <string name="s_xitongneizhifangan">系统内置方案</string>
     <string name="s_lixianmoxing">离线模型</string>
-    <string name="s_lianxiang_shouxie_yuyinshibiem_92b32">离线联想模型，清除后需重新下载</string>
+    <string name="s_lianxiang_shouxie_yuyinshibiem_92b32">离线联想模型（需手动放入 models 目录），清除后联想不可用</string>
     <string name="s_fanganbianyihuancun">方案编译缓存</string>
     <string name="s_shurufangandebianyichanwuyuriz_09c3d">输入方案的编译产物与日志，清除后下次启动自动重建，不影响词库与自定义配置</string>
     <string name="s_fanganyuciku">方案与词库</string>
@@ -97,11 +97,11 @@
     <string name="s_chajian">插件</string>
     <string name="s_yianzhuangchajianjiqiziyuan_xi_10fe0">已安装插件及其资源，卸载请前往插件管理</string>
     <string name="s_yixiazaifanganbao">已下载方案包</string>
-    <string name="s_fanganshichangdeanzhuangbao_ne_dc374">方案市场的安装包（内置方案除外）；已安装的方案不受影响，重装时需重新下载</string>
+    <string name="s_fanganshichangdeanzhuangbao_ne_dc374">导入方案时保存的安装包（内置方案除外），删除不影响已安装方案</string>
     <string name="s_jiantiebanlishi">剪贴板历史</string>
-    <string name="s_bendijiantiebanwenziyutupianji_4f15c">本地剪贴板文字与图片记录（不含快捷发送与置顶内容）</string>
+    <string name="s_bendijiantiebanwenziyutupianji_4f15c">本地剪贴板文字、图片与本地数据库（不含快捷发送与置顶内容）</string>
     <string name="s_rizhi">日志</string>
-    <string name="s_yunxingrizhiwenjian_baoliudang_cea09">运行日志文件（保留当日日志）</string>
+    <string name="s_yunxingrizhiwenjian_baoliudang_cea09">运行日志文件（正在写入的当日日志会保留）</string>
     <string name="s_huancun">缓存</string>
     <string name="s_tupianyulinshiwenjianhuancun_k_c74ad">图片与临时文件缓存，可安全清理</string>
     <string name="s_qitashuju">其他数据</string>
@@ -519,7 +519,7 @@
     <string name="s_qingli_2">清理</string>
     <string name="s_shujumuluzhanyong">数据目录占用</string>
     <string name="s_zhengzaisaomiao">正在扫描…</string>
-    <string name="s_jintongjiyingyongshujumulu_buh_06782">仅统计应用数据目录，不含应用本体</string>
+    <string name="s_jintongjiyingyongshujumulu_buh_06782">应用数据与缓存目录，不含应用本体</string>
     <string name="s_jiangqingkongbendijiantiebanli_c4244">将清空本地剪贴板历史记录与已复制的图片（保留快捷发送与置顶内容），且不可恢复。确定继续吗？</string>
     <string name="s_jiangshanchusuoyouyixiazaideli_16cee">将删除所有已下载的离线模型（联想 / 手写 / 语音识别），对应功能在重新下载模型前不可用。确定继续吗？</string>
     <string name="s_jiangshanchushurufangandebiany_b1f06">将删除输入方案的编译缓存与编译日志，不会影响词库和自定义配置；下次启动输入法时会自动重新编译。确定继续吗？</string>

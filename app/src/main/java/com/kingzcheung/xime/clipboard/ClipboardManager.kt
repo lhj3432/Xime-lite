@@ -711,6 +711,22 @@ class ClipboardManager private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * 清空历史后压缩数据库。
+     *
+     * SQLite 删行只把页放回空闲链表，文件不会变小；配合 WAL 未截断，
+     * 「清理」后存储空间页看到的占用几乎不变，看起来像没清成功。这里显式
+     * 截断 WAL 再 VACUUM，把空间真正还给文件系统（失败仅记录，不影响清空结果）。
+     */
+    suspend fun compactDatabaseAfterClear() {
+        runCatching {
+            database.useConnection(isReadOnly = false) { connection ->
+                connection.usePrepared("PRAGMA wal_checkpoint(TRUNCATE)") { it.step() }
+                connection.usePrepared("VACUUM") { it.step() }
+            }
+        }.onFailure { Log.w(TAG, "clipboard db compact failed", it) }
+    }
+
     /** 删除条目并回收对应图片文件（文本条目无文件，行为不变）。 */
     private suspend fun deleteEntriesAndFiles(ids: List<Long>) {
         val paths = dao.findByIds(ids).filter { it.imagePath.isNotEmpty() }.map { it.imagePath }

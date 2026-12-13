@@ -26,9 +26,10 @@ import java.util.Locale
  *                清除走 ClipboardManager 的剪贴板历史清空（保留快捷发送），
  *                并回收图片文件与数据库无引用的残留
  * - models       filesDir/models 已下载模型；清除后需重新下载
- * - plugins      filesDir/plugins + plugin_icons；不就地清除（批量卸载会连配置
- *                丢失），由插件管理页逐个卸载，本页只统计并引导跳转
  * - schemas      rime 其余数据（方案/用户词库/自定义配置），只统计不清除
+ *
+ * 精简版已删除插件运行时与插件管理页，因此不再有「插件」类目；模型与方案安装包
+ * 只在确实存在文件时列出，避免一屏「0 B」的无效行。
  * - other        filesDir 其余数据（用户配置索引、联想 ngram 缓存等），只统计
  */
 object StorageStats {
@@ -38,7 +39,6 @@ object StorageStats {
     const val ID_SCHEMA_CACHE = "schema_cache"
     const val ID_CLIPBOARD = "clipboard"
     const val ID_MODELS = "models"
-    const val ID_PLUGINS = "plugins"
     const val ID_SCHEMAS = "schemas"
     const val ID_MARKET_PACKAGES = "market_packages"
     const val ID_OTHER = "other"
@@ -51,8 +51,6 @@ object StorageStats {
         val sizeBytes: Long,
         /** 提供就地"清理"按钮 */
         val clearable: Boolean,
-        /** 点击行跳转对应管理页（如插件） */
-        val navigable: Boolean = false,
     )
 
     // ── 路径 ──
@@ -61,16 +59,21 @@ object StorageStats {
     fun rimeDir(context: Context): File = File(context.filesDir, "rime")
     fun rimeBuildDir(context: Context): File = File(context.filesDir, "rime/build")
     fun rimeLogsDir(context: Context): File = File(context.filesDir, "rime/logs")
-    fun pluginsDir(context: Context): File = File(context.filesDir, "plugins")
-    fun pluginIconsDir(context: Context): File = File(context.filesDir, "plugin_icons")
     fun logsDir(context: Context): File = File(context.filesDir, "logs")
 
     /** 方案市场下载包目录（与 rime/ 同级；builtin 子目录为内置方案包，不可清除）。 */
     fun marketDir(context: Context): File = File(context.filesDir, "market")
+    /**
+     * 剪贴板/词库元数据所在的 Room 库文件（含 WAL、SHM）。
+     *
+     * 必须用 [Context.getDatabasePath] 取真实路径：Room 的库在
+     * `/data/data/<pkg>/databases/xime.db`，并不在 `files/` 下。早期这里按
+     * `filesDir/databases` 拼路径，文件永远不存在，导致剪贴板类目只统计到图片、
+     * 整库体积既没算进剪贴板也没算进「其他数据」，总占用一直是少的。
+     */
     fun databaseFiles(context: Context): List<File> {
-        val dbDir = File(context.filesDir, "databases")
-        return listOf("xime.db", "xime.db-wal", "xime.db-shm")
-            .map { File(dbDir, it) }
+        val db = context.getDatabasePath("xime.db")
+        return listOf(db, File(db.path + "-wal"), File(db.path + "-shm"))
             .filter { it.exists() }
     }
 
@@ -92,7 +95,6 @@ object StorageStats {
         val modelsSize = directorySize(modelsDir(context))
         val rimeSize = directorySize(rimeDir(context))
         val buildSize = directorySize(rimeBuildDir(context)) + directorySize(rimeLogsDir(context))
-        val pluginsSize = directorySize(pluginsDir(context)) + directorySize(pluginIconsDir(context))
         val marketSize = directorySize(marketDir(context))
         // 剪贴板类目 = Room 库文件 + 图片文件（files/clipboard_images）；
         // 不并入的话图片目录会落进 otherSize（不可清理的"其他数据"）
@@ -101,75 +103,73 @@ object StorageStats {
         val logsSize = directorySize(logsDir(context))
         val cacheSize = directorySize(context.cacheDir)
 
-        val accounted = modelsSize + rimeSize + pluginsSize + marketSize + clipboardSize + logsSize
+        val accounted = modelsSize + rimeSize + marketSize + clipboardSize + logsSize
         val otherSize = (directorySize(context.filesDir) - accounted).coerceAtLeast(0L)
 
-        return listOf(
-            Category(
+        val categories = mutableListOf<Category>()
+        // 模型与方案安装包只有部分人才有，0 字节时整行不出现，避免一屏「0 B」
+        if (modelsSize > 0) {
+            categories += Category(
                 id = ID_MODELS,
                 title = tr(R.string.s_lixianmoxing),
                 description = tr(R.string.s_lianxiang_shouxie_yuyinshibiem_92b32),
                 sizeBytes = modelsSize,
                 clearable = true,
-            ),
-            Category(
-                id = ID_SCHEMA_CACHE,
-                title = tr(R.string.s_fanganbianyihuancun),
-                description = tr(R.string.s_shurufangandebianyichanwuyuriz_09c3d),
-                sizeBytes = buildSize,
-                clearable = true,
-            ),
-            Category(
-                id = ID_SCHEMAS,
-                title = tr(R.string.s_fanganyuciku),
-                description = tr(R.string.s_yianzhuangfangan_yonghucikuyuz_4ff01),
-                sizeBytes = (rimeSize - buildSize).coerceAtLeast(0L),
-                clearable = false,
-            ),
-            Category(
-                id = ID_PLUGINS,
-                title = tr(R.string.s_chajian),
-                description = tr(R.string.s_yianzhuangchajianjiqiziyuan_xi_10fe0),
-                sizeBytes = pluginsSize,
-                clearable = false,
-                navigable = true,
-            ),
-            Category(
+            )
+        }
+        categories += Category(
+            id = ID_SCHEMA_CACHE,
+            title = tr(R.string.s_fanganbianyihuancun),
+            description = tr(R.string.s_shurufangandebianyichanwuyuriz_09c3d),
+            sizeBytes = buildSize,
+            clearable = true,
+        )
+        categories += Category(
+            id = ID_SCHEMAS,
+            title = tr(R.string.s_fanganyuciku),
+            description = tr(R.string.s_yianzhuangfangan_yonghucikuyuz_4ff01),
+            sizeBytes = (rimeSize - buildSize).coerceAtLeast(0L),
+            clearable = false,
+        )
+        // 已安装方案不依赖这份安装包，清掉只为回收空间
+        if (marketSize > 0) {
+            categories += Category(
                 id = ID_MARKET_PACKAGES,
                 title = tr(R.string.s_yixiazaifanganbao),
                 description = tr(R.string.s_fanganshichangdeanzhuangbao_ne_dc374),
                 sizeBytes = marketSize,
                 clearable = true,
-            ),
-            Category(
-                id = ID_CLIPBOARD,
-                title = tr(R.string.s_jiantiebanlishi),
-                description = tr(R.string.s_bendijiantiebanwenziyutupianji_4f15c),
-                sizeBytes = clipboardSize,
-                clearable = true,
-            ),
-            Category(
-                id = ID_LOGS,
-                title = tr(R.string.s_rizhi),
-                description = tr(R.string.s_yunxingrizhiwenjian_baoliudang_cea09),
-                sizeBytes = logsSize,
-                clearable = true,
-            ),
-            Category(
-                id = ID_CACHE,
-                title = tr(R.string.s_huancun),
-                description = tr(R.string.s_tupianyulinshiwenjianhuancun_k_c74ad),
-                sizeBytes = cacheSize,
-                clearable = true,
-            ),
-            Category(
-                id = ID_OTHER,
-                title = tr(R.string.s_qitashuju),
-                description = tr(R.string.s_yonghupeizhisuoyin_lianxiangci_d85b5),
-                sizeBytes = otherSize,
-                clearable = false,
-            ),
+            )
+        }
+        categories += Category(
+            id = ID_CLIPBOARD,
+            title = tr(R.string.s_jiantiebanlishi),
+            description = tr(R.string.s_bendijiantiebanwenziyutupianji_4f15c),
+            sizeBytes = clipboardSize,
+            clearable = true,
         )
+        categories += Category(
+            id = ID_LOGS,
+            title = tr(R.string.s_rizhi),
+            description = tr(R.string.s_yunxingrizhiwenjian_baoliudang_cea09),
+            sizeBytes = logsSize,
+            clearable = true,
+        )
+        categories += Category(
+            id = ID_CACHE,
+            title = tr(R.string.s_huancun),
+            description = tr(R.string.s_tupianyulinshiwenjianhuancun_k_c74ad),
+            sizeBytes = cacheSize,
+            clearable = true,
+        )
+        categories += Category(
+            id = ID_OTHER,
+            title = tr(R.string.s_qitashuju),
+            description = tr(R.string.s_yonghupeizhisuoyin_lianxiangci_d85b5),
+            sizeBytes = otherSize,
+            clearable = false,
+        )
+        return categories
     }
 
     fun totalSize(categories: List<Category>): Long = categories.sumOf { it.sizeBytes }
@@ -187,7 +187,10 @@ object StorageStats {
             ID_SCHEMA_CACHE -> clearSchemaCache(context)
             ID_CLIPBOARD -> {
                 // 走引擎清空：保留快捷发送与置顶，回收图片文件与残留，并等待完成
-                ClipboardManager.getInstance(context).clearClipboardAndWait()
+                val manager = ClipboardManager.getInstance(context)
+                manager.clearClipboardAndWait()
+                // 删行不会让 sqlite 文件变小，压缩一把，否则页面上看到的占用几乎没变
+                manager.compactDatabaseAfterClear()
                 true
             }
             ID_LOGS -> clearLogs(context)
@@ -229,15 +232,19 @@ object StorageStats {
         deleteContents(rimeBuildDir(context)) && deleteContents(rimeLogsDir(context))
 
     private fun clearLogs(context: Context): Boolean {
-        // 当日活跃文件被 FileLogger 持有句柄，删除后空间不会释放且新日志丢失，保留
+        // 正在写的文件被 FileLogger 持有句柄：删掉既不会释放空间，新日志也会丢。
+        // 优先问 FileLogger 要真实文件（跨零点时文件名已换成新日期，不能靠日期推算）。
         val today = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
-        val keep = "kime_$today.log"
+        val keep = buildSet {
+            add("kime_$today.log")
+            FileLogger.currentLogFile()?.name?.let { add(it) }
+        }
         val dir = logsDir(context)
         var ok = true
         dir.listFiles()?.forEach { f ->
-            if (f.name != keep && !f.delete()) ok = false
+            if (f.name !in keep && !f.delete()) ok = false
         }
-        FileLogger.i("StorageStats", "Logs cleared (kept active file: $keep)")
+        FileLogger.i("StorageStats", "Logs cleared (kept: ${keep.joinToString()})")
         return ok
     }
 

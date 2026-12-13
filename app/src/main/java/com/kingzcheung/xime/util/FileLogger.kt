@@ -60,6 +60,9 @@ object FileLogger {
         }
     }
     
+    /** 当前正在写的日志文件（尚未写盘时为 null）；清理日志时不能删它，否则句柄空转、空间不释放。 */
+    fun currentLogFile(): File? = logFile
+
     /** 懒打开当天日志文件（首次真正写盘时调用）；打开失败返回 null，调用方丢弃本批日志。 */
     private fun ensureWriter(): BufferedWriter? = synchronized(writeLock) {
         writer?.let { return it }
