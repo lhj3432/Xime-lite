@@ -7,6 +7,7 @@ import com.kingzcheung.xime.i18n.tr
 import android.content.Context
 import com.kingzcheung.xime.scheme.SchemeFiles
 import com.kingzcheung.xime.clipboard.ClipboardManager
+import com.kingzcheung.xime.data.db.XimeDatabase
 import com.kingzcheung.xime.util.FileLogger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -21,7 +22,9 @@ import java.util.Locale
  * - logs         filesDir/logs（保留 FileLogger 当日活跃文件，其句柄仍被持有）
  * - schema_cache rime/build 编译产物 + rime/logs；清除后复位部署标记，
  *                下次启动 ensureDeployment 自动全量重建，词库/自定义配置不受影响
- * - clipboard    Room 数据库文件（xime.db*，与导入词库元数据共用）+ filesDir/clipboard_images 图片文件；
+ * - clipboard    剪贴板条目内容（文本按 LENGTH(text) 累加）+ filesDir/clipboard_images 图片文件；
+ *                数据库文件本身（xime.db*，与导入词库元数据、快捷发送同库同表）不算在这里，
+ *                而是并进 other，否则空历史也会显示非 0、增删快捷短语还会让数字乱跳；
  *                清除走 ClipboardManager 的剪贴板历史清空（保留快捷发送），
  *                并回收图片文件与数据库无引用的残留
  * - models       filesDir/models 已下载模型；清除后需重新下载
@@ -110,22 +113,39 @@ object StorageStats {
         return result
     }
 
+    /**
+     * 剪贴板历史的内容字节：文本条目按 `LENGTH(text)` 累加 + `files/clipboard_images` 图片文件。
+     *
+     * 早先是把整个 `xime.db`（含 -wal/-shm）算给剪贴板，于是出现三个错：
+     * 空历史时数值不为 0（库结构页 + 导入词库/联想等其它表的基线）；
+     * 快捷发送与剪贴板同一张表，增删快捷短语会让这个数字跟着涨；
+     * sqlite 删行不缩文件，删了内容数值也不降。改成按内容统计后这三条都消失，
+     * 数据库文件本身改由「其他数据」体现（清空时仍会 VACUUM 真正回收）。
+     */
+    private suspend fun clipboardContentBytes(context: Context, imagesSize: Long): Long {
+        val textBytes = runCatching {
+            XimeDatabase.getInstance(context).clipboardDao().clipboardTextBytes()
+        }.getOrDefault(0L)
+        return textBytes + imagesSize
+    }
+
     /** 汇总各类目占用（IO 耗时，须在后台线程调用）。 */
-    fun collectCategories(context: Context): List<Category> {
+    suspend fun collectCategories(context: Context): List<Category> {
         val filesBuckets = scanTopLevel(context.filesDir)
         val modelsSize = filesBuckets["models"] ?: 0L
         val rimeSize = filesBuckets["rime"] ?: 0L
         val buildSize = directorySize(rimeBuildDir(context)) + directorySize(rimeLogsDir(context))
         val marketSize = filesBuckets["market"] ?: 0L
-        // 剪贴板类目 = Room 库文件 + 图片文件（files/clipboard_images）；
-        // 不并入的话图片目录会落进 otherSize（不可清理的"其他数据"）
-        val clipboardSize = databaseFiles(context).sumOf { it.length() } +
-            (filesBuckets["clipboard_images"] ?: 0L)
+        val clipboardImagesSize = filesBuckets["clipboard_images"] ?: 0L
+        val clipboardSize = clipboardContentBytes(context, clipboardImagesSize)
         val logsSize = filesBuckets["logs"] ?: 0L
         val cacheSize = directorySize(context.cacheDir)
+        // 数据库文件（xime.db + -wal/-shm）不再算给剪贴板，但仍占磁盘：
+        // 归到「其他数据」，让总占用与实际占用对得上
+        val databaseSize = databaseFiles(context).sumOf { it.length() }
 
-        val accounted = modelsSize + rimeSize + marketSize + clipboardSize + logsSize
-        val otherSize = (filesBuckets.values.sum() - accounted).coerceAtLeast(0L)
+        val accounted = modelsSize + rimeSize + marketSize + clipboardImagesSize + logsSize
+        val otherSize = (filesBuckets.values.sum() - accounted + databaseSize).coerceAtLeast(0L)
 
         val categories = mutableListOf<Category>()
         // 模型与方案安装包只有部分人才有，0 字节时整行不出现，避免一屏「0 B」

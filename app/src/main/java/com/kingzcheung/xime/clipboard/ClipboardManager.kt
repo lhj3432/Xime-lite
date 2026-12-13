@@ -723,6 +723,9 @@ class ClipboardManager private constructor(private val context: Context) {
             database.useConnection(isReadOnly = false) { connection ->
                 connection.usePrepared("PRAGMA wal_checkpoint(TRUNCATE)") { it.step() }
                 connection.usePrepared("VACUUM") { it.step() }
+                // VACUUM 会把整库重写进 WAL：只截断一次的话，wal 反而更大，
+                // 清理后统计看起来不减反增。压缩完必须再截断一次。
+                connection.usePrepared("PRAGMA wal_checkpoint(TRUNCATE)") { it.step() }
             }
         }.onFailure { Log.w(TAG, "clipboard db compact failed", it) }
     }

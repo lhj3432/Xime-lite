@@ -38,6 +38,16 @@ interface ClipboardDao {
     @Query("SELECT COUNT(*) FROM clipboard_entries WHERE isQuickSend = 0 AND type = 'image'")
     suspend fun countImages(): Int
 
+    /**
+     * 剪贴板文本内容总字节（存储空间页统计用）。
+     *
+     * 只算 `isQuickSend = 0` 的历史条目：快捷发送与剪贴板同表，若不排除，
+     * 增删快捷短语会让「剪贴板历史」的数字跟着变；图片条目 text 为空串，
+     * 其占用由图片文件目录单独统计，这里不会重复计算。
+     */
+    @Query("SELECT COALESCE(SUM(LENGTH(text)), 0) FROM clipboard_entries WHERE isQuickSend = 0")
+    suspend fun clipboardTextBytes(): Long
+
     /** 图片占用总字节（配额上限判定）。 */
     @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM clipboard_entries WHERE isQuickSend = 0 AND type = 'image'")
     suspend fun totalImageBytes(): Long

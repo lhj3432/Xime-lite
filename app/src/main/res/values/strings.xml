@@ -98,13 +98,13 @@
     <string name="s_yixiazaifanganbao">已下载方案包</string>
     <string name="s_fanganshichangdeanzhuangbao_ne_dc374">导入方案时保存的安装包（内置方案除外），删除不影响已安装方案</string>
     <string name="s_jiantiebanlishi">剪贴板历史</string>
-    <string name="s_bendijiantiebanwenziyutupianji_4f15c">本地剪贴板文字、图片与本地数据库（不含快捷发送与置顶内容）</string>
+    <string name="s_bendijiantiebanwenziyutupianji_4f15c">剪贴板文字与图片，按内容大小统计（快捷发送、置顶不计入）</string>
     <string name="s_rizhi">日志</string>
     <string name="s_yunxingrizhiwenjian_baoliudang_cea09">运行日志文件（正在写入的当日日志会保留）</string>
     <string name="s_huancun">缓存</string>
     <string name="s_tupianyulinshiwenjianhuancun_k_c74ad">图片与临时文件缓存，可安全清理</string>
     <string name="s_qitashuju">其他数据</string>
-    <string name="s_yonghupeizhisuoyin_lianxiangci_d85b5">用户配置索引、联想词频缓存等</string>
+    <string name="s_yonghupeizhisuoyin_lianxiangci_d85b5">用户配置、索引、数据库文件等，不可清理</string>
     <string name="s_shurufayinqingshangweichushihu_e6f01">输入法引擎尚未初始化，请先在任意输入框唤起键盘一次</string>
     <string name="s_tongbuweiwancheng_xiangjianyin_4b4f4">同步未完成，详见应用日志</string>
     <string name="s_lujingchuanyue">路径穿越: %1$s</string>
