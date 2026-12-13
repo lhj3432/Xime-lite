@@ -2,7 +2,7 @@
 
 基于 [Xime](https://github.com/ximeiorg/Xime) 的 `v3.6.0-alpha.6` 改出的**纯离线精简版安卓输入法**。源码即本仓库根目录，`app/` 是主模块。
 
-- 当前版本：**3.7.1-lite**（`versionName 3.7.1-lite` / `versionCode 20261217`）
+- 当前版本：**3.7.2-lite**（`versionName 3.7.2-lite` / `versionCode 20261218`）
 - 包名：`com.shurufa.ximelite`，应用名「输入法」
 - 架构：仅 `arm64-v8a`；minSdk 28 / targetSdk 35 / compileSdk 37
 - 安装包：[Releases](https://github.com/lhj3432/Xime-lite/releases)（R8 混淆 + 资源优化，V2 签名）
@@ -71,6 +71,7 @@
 
 | 版本 | 内容 |
 | --- | --- |
+| 3.7.2-lite | 修「导入词库时只挂拼音九键必失败」：`translator/packs` 改写成行内列表，九键原生补丁不再把它判成畸形 YAML；顺带自愈历史损坏的 custom.yaml |
 | 3.7.1-lite | 可清理范围收窄到「真正没用」的部分：已启用方案、内置词库、用户词库、快捷短语的编译结果不再计入也不清理，只清已停用/失效残留与日志；一键清理移到卡片右侧 |
 | 3.7.0-lite | 存储空间页改「可清理占用」（自动汇总可清理项）+ 一键清理；修清理方案编译缓存后已导入词库被显示成「未编译」 |
 | 3.6.9-lite | 修「存储空间 → 剪贴板历史」统计：改按内容大小计算，空历史不再显示非 0、增删快捷发送不再带偏数值；清空后二次截断 WAL，压缩不再让占用反弹 |

@@ -612,7 +612,7 @@ object ImportedDictManager {
         } else {
             packNames + stripped.names
         }.distinct()
-        val cleaned = stripped.text.trimEnd()
+        val cleaned = dropOrphanPackLines(stripped.text).trimEnd()
         if (merged.isEmpty()) {
             return cleanupPatchTail(cleaned)
         }
@@ -620,11 +620,16 @@ object ImportedDictManager {
             require(it.matches(Regex("[A-Za-z0-9_-]+"))) { "非法 packs 项：$it" }
         }
 
+        // 必须写成**行内列表**（`"translator/packs": ["a", "b"]`），不能写成块列表。
+        // librime-t9 在部署前会解析 custom.yaml 的这一行判断 packs 是否合法：
+        // 它只认同一行里 [] 包裹的写法，块列表（值在下一行）会被判成畸形，
+        // 于是删掉键行、留下悬空的 `- 名字` 行——custom.yaml 直接变成非法 YAML，
+        // 导入词库的 pack 编不出表。九键方案因此「只挂九键时导入失败」。
         val key = "\"$namespace/packs\""
+        val inline = merged.joinToString(", ") { "\"$it\"" }
         val block = buildString {
             append("  ").append(BLOCK_START).append('\n')
-            append("  ").append(key).append(":\n")
-            merged.forEach { append("    - ").append(it).append('\n') }
+            append("  ").append(key).append(": [").append(inline).append("]\n")
             append("  ").append(BLOCK_END)
         }
 
@@ -702,6 +707,24 @@ object ImportedDictManager {
     /** 只读取 custom.yaml 里声明的词库名，不改内容。 */
     internal fun packsInCustom(text: String, namespace: String): List<String> =
         stripPacksDeclarations(text, namespace).names
+
+    /**
+     * 摘掉「键行已被删掉、只剩列表项」的残留行。
+     *
+     * librime-t9 修复畸形 packs 时只删含 `translator/packs` 的键行，序列项会留在
+     * `patch:` 下（`- user_t9_pinyin`、`- xime_import_xxx`），整份 custom.yaml 因此
+     * 不是合法 YAML。这里把这类孤儿项一并清掉，导入/部署时能自愈。
+     */
+    internal fun dropOrphanPackLines(text: String): String {
+        if (text.isBlank()) return text
+        val orphan = Regex(
+            "^[ \\t]*-[ \\t]+(?:${Regex.escape(PACK_PREFIX)}|user_)[A-Za-z0-9_-]+[ \\t]*$"
+        )
+        val kept = text.lines().filterNot { orphan.matches(it) }
+        return kept.joinToString("\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trimEnd()
+    }
 
     internal fun removeManagedBlock(text: String): String {
         val pattern = Regex(

@@ -59,8 +59,7 @@ class ImportedDictManagerTest {
             packNames = listOf("xime_import_ab12cd34"),
         )
 
-        assertTrue(result.contains("\"translator/packs\":"))
-        assertTrue(result.contains("    - xime_import_ab12cd34"))
+        assertTrue(result.contains("\"translator/packs\": [\"xime_import_ab12cd34\"]"))
         assertTrue(result.contains("menu/page_size: 7"))
     }
 
@@ -73,7 +72,7 @@ class ImportedDictManagerTest {
         )
 
         assertTrue(result.startsWith("patch:\n"))
-        assertTrue(result.contains("    - xime_import_ab12cd34"))
+        assertTrue(result.contains("[\"xime_import_ab12cd34\"]"))
         assertFalse(result.contains("{}"))
     }
 
@@ -91,8 +90,8 @@ class ImportedDictManagerTest {
         )
 
         assertEquals(1, Regex("\"translator/packs\":").findAll(second).count())
-        assertTrue(second.contains("- xime_import_ab12cd34"))
-        assertTrue(second.contains("- xime_import_ff00aa11"))
+        assertTrue(second.contains("\"xime_import_ab12cd34\""))
+        assertTrue(second.contains("\"xime_import_ff00aa11\""))
         assertTrue(second.contains("menu/page_size: 7"))
     }
 
@@ -175,8 +174,8 @@ class ImportedDictManagerTest {
 
         assertTrue(text.contains("\"translator/packs\":"))
         assertFalse(text.contains("\"translator/packs/+\":"))
-        assertTrue(text.contains("- xime_import_1"))
-        assertFalse(text.contains("- old"))
+        assertTrue(text.contains("\"xime_import_1\""))
+        assertFalse(text.contains("old"))
     }
 
     @Test
@@ -243,9 +242,31 @@ class ImportedDictManagerTest {
         val names = ImportedDictManager.packsInCustom(text, "translator")
         assertEquals(listOf("user_t9_pinyin", "xime_import_ab12cd34"), names)
         assertFalse(text.contains("packs/+"))
-        // 模块只看首项是否 user_ 开头，首项必须是它。
-        val firstItem = Regex("(?m)^    - ([A-Za-z0-9_-]+)$").find(text)?.groupValues?.get(1)
+        // 模块只看 packs 行的第一个 token 是否 user_ 开头，首项必须是它。
+        val firstItem = Regex("\"translator/packs\": \\[\"([A-Za-z0-9_-]+)\"")
+            .find(text)?.groupValues?.get(1)
         assertEquals("user_t9_pinyin", firstItem)
+    }
+
+    @Test
+    fun `packs line is inline so the native t9 patcher keeps every pack`() {
+        // 复刻 librime-t9 的 EvaluatePacksState：只在同一行里找 [] 的首个 token。
+        // 块列表（值写在下一行）会被判成畸形 → 删键行 → 悬空 `- 名字` →
+        // custom.yaml 非法 → 只挂九键时导入词库失败。
+        val text = ImportedDictManager.upsertManagedPackBlock(
+            original = "patch:\n",
+            namespace = "translator",
+            packNames = listOf("user_t9_pinyin", "xime_import_ab12cd34"),
+            replacePacks = true,
+        )
+        val keyLine = text.lineSequence().first { "translator/packs" in it }
+        assertTrue("packs 必须写成行内列表：$keyLine", keyLine.contains("["))
+        val inner = keyLine.substringAfter("[").substringBefore("]")
+        assertEquals("user_t9_pinyin", inner.split(',').first().trim().trim('"'))
+        assertEquals(
+            listOf("user_t9_pinyin", "xime_import_ab12cd34"),
+            ImportedDictManager.packsInCustom(text, "translator"),
+        )
     }
 
     @Test
@@ -276,10 +297,9 @@ class ImportedDictManagerTest {
         )
         assertTrue(text.contains("t9_processor"))
         assertTrue(text.contains("isDisplayOriginalPreedit"))
-        // 不再有孤立的列表项残留（托管块之外的 `- xime_import_...`）
+        // 不再有任何孤立的列表项残留（模块删键行后留下的 `- xime_import_...`）
         val orphans = Regex("(?m)^[ \\t]*-[ \\t]+xime_import_[A-Za-z0-9_-]+[ \\t]*$")
-        val blockItems = orphans.findAll(text).count()
-        assertEquals(1, blockItems) // 只剩托管块里那一条
+        assertEquals(0, orphans.findAll(text).count())
     }
 
     @Test
