@@ -193,30 +193,41 @@ fun StorageSpaceScreen(
                             }
                         } else {
                             val clearable = StorageStats.clearableSize(list)
-                            Text(
-                                text = Formatter.formatFileSize(context, clearable),
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tr(
-                                    R.string.s_gongzhanyong,
-                                    Formatter.formatFileSize(context, StorageStats.totalSize(list)),
-                                ),
-                                fontSize = 12.sp,
-                                color = settingsSecondaryColor()
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tr(R.string.s_keqinglizhanyong_shuoming),
-                                fontSize = 12.sp,
-                                color = settingsSecondaryColor(),
-                                lineHeight = 16.sp
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            // 一键清理放卡片右侧：左侧是数字与说明，右侧是唯一动作
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = Formatter.formatFileSize(context, clearable),
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = tr(
+                                            R.string.s_gongzhanyong,
+                                            Formatter.formatFileSize(context, StorageStats.totalSize(list)),
+                                        ),
+                                        fontSize = 12.sp,
+                                        color = settingsSecondaryColor()
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = tr(R.string.s_keqinglizhanyong_shuoming),
+                                        fontSize = 12.sp,
+                                        color = settingsSecondaryColor(),
+                                        lineHeight = 16.sp
+                                    )
+                                    if (clearable == 0L) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = tr(R.string.s_zanwukeqinglineirong),
+                                            fontSize = 12.sp,
+                                            color = settingsSecondaryColor()
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 TextButton(
                                     enabled = cleaningId == null && clearable > 0,
                                     onClick = { pendingClearAll = true },
@@ -231,13 +242,6 @@ fun StorageSpaceScreen(
                                     } else {
                                         Text(tr(R.string.s_yijianqingli))
                                     }
-                                }
-                                if (clearable == 0L) {
-                                    Text(
-                                        text = tr(R.string.s_zanwukeqinglineirong),
-                                        fontSize = 12.sp,
-                                        color = settingsSecondaryColor()
-                                    )
                                 }
                             }
                         }

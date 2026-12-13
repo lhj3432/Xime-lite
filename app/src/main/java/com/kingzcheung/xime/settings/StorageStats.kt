@@ -21,9 +21,9 @@ import java.util.Locale
  * 类目语义（清除安全性从高到低）：
  * - cache        cacheDir 整体（图片/临时下载缓存），清除后按需重建
  * - logs         filesDir/logs（保留 FileLogger 当日活跃文件，其句柄仍被持有）
- * - schema_cache rime/build 编译产物 + rime/logs；保留已导入词库的 <id>.table.bin
- *                （否则「词库管理」会把已启用词库显示成未编译，重建代价也高），
- *                其余产物下次启动 ensureDeployment 按缺失自动重建
+ * - schema_cache 只有「无实际作用」的编译产物：已停用方案/词库的产物、方案卸载后的
+ *                孤儿产物，加上 rime/logs；已启用方案、内置词库、用户词库、快捷短语的
+ *                编译结果保留，不计入也不清理
  * - clipboard    剪贴板条目内容（文本按 LENGTH(text) 累加）+ filesDir/clipboard_images 图片文件；
  *                数据库文件本身（xime.db*，与导入词库元数据、快捷发送同库同表）不算在这里，
  *                而是并进 other，否则空历史也会显示非 0、增删快捷短语还会让数字乱跳；
@@ -136,7 +136,14 @@ object StorageStats {
         val filesBuckets = scanTopLevel(context.filesDir)
         val modelsSize = filesBuckets["models"] ?: 0L
         val rimeSize = filesBuckets["rime"] ?: 0L
-        val buildSize = directorySize(rimeBuildDir(context)) + directorySize(rimeLogsDir(context))
+        // 方案编译缓存只统计「能清且清了不影响使用」的部分：已停用方案、失效残留的
+        // 产物 + rime/logs。已启用方案、内置词库、启用中的导入词库、快捷短语的编译结果
+        // 属于正常使用内容，既不计入可清理，也不会被清理（见 clearSchemaCache）。
+        val activeIds = activeBuildIds(context)
+        val buildClearable = buildClearableFiles(rimeBuildDir(context), activeIds)
+            .sumOf { directorySize(it) }
+        val rimeLogsSize = directorySize(rimeLogsDir(context))
+        val buildSize = buildClearable + rimeLogsSize
         val marketSize = filesBuckets["market"] ?: 0L
         val clipboardImagesSize = filesBuckets["clipboard_images"] ?: 0L
         val clipboardSize = clipboardContentBytes(context, clipboardImagesSize)
@@ -171,6 +178,8 @@ object StorageStats {
             id = ID_SCHEMAS,
             title = tr(R.string.s_fanganyuciku),
             description = tr(R.string.s_yianzhuangfangan_yonghucikuyuz_4ff01),
+            // rime 全量减去「可清理的编译缓存/日志」，剩下的就是方案、词库、快捷短语
+            // 以及它们正在使用的编译产物
             sizeBytes = (rimeSize - buildSize).coerceAtLeast(0L),
             clearable = false,
         )
@@ -276,31 +285,63 @@ object StorageStats {
     }
 
     /**
-     * 清除 rime 编译产物与日志。
-     * build 被清空后，下一次 ensureDeployment 会因产物缺失自动升级为 fullCheck 维护，
-     * 不需要额外的部署标记。
+     * 清理方案编译缓存：只删「已停用/失效残留」的产物，正常使用的内容一律保留。
+     *
+     * 保留：已启用方案的 `<id>.` 前缀产物、内置词库（rime 下与 .dict.yaml 同名的产物）、
+     * 启用中的导入词库、快捷短语（`custom_phrase*.txt` 同名产物）。
+     * 删除：已停用方案/词库的产物、方案或词库已被卸载后留下的孤儿产物，以及 rime/logs。
+     *
+     * 之所以不整体清空：导入词库的编译表既是「词库管理」页判定「已编译」的依据
+     * （删了会显示未编译，用户以为坏了），重建又要整本重编，大词库几分钟且可能内存不足。
      */
     private suspend fun clearSchemaCache(context: Context): Boolean {
-        val keep = importedDictTables(context)
+        val activeIds = activeBuildIds(context)
         var ok = true
-        // 已导入词库的 <id>.table.bin 必须留着：
-        // 1)「词库管理」页正是按这个文件判定「已编译」，一起删会让已启用的词库瞬间变成
-        //    未编译（用户以为词库坏了）；2) 重建要整本重编，大词库几分钟且可能内存不足。
-        // 剩下的方案产物（prism/schema/内置词典表）下次启动会因缺失自动重建，成本很低。
-        rimeBuildDir(context).listFiles()?.forEach { file ->
-            if (file.name in keep) return@forEach
+        buildClearableFiles(rimeBuildDir(context), activeIds).forEach { file ->
             if (!file.deleteRecursively()) ok = false
         }
         return deleteContents(rimeLogsDir(context)) && ok
     }
 
-    /** 已导入词库对应的编译表文件名（保留清单）。 */
-    private suspend fun importedDictTables(context: Context): Set<String> =
-        runCatching {
-            ImportedDictManager.list(context)
-                .map { "${it.id}.table.bin" }
-                .toSet()
-        }.getOrDefault(emptySet())
+    /**
+     * build/ 中属于「正常使用」的 id 集合，按 `<id>.` 前缀匹配产物。
+     * 覆盖：已启用方案、内置词典（非导入词库的 `*.dict.yaml`）、启用中的导入词库、快捷短语。
+     */
+    private suspend fun activeBuildIds(context: Context): Set<String> {
+        val rimeDir = rimeDir(context)
+        val ids = mutableSetOf<String>()
+        runCatching { SchemaManager.getEnabledSchemas(context) }
+            .getOrDefault(emptyList())
+            .forEach { ids += it }
+        val imported = runCatching { ImportedDictManager.list(context) }
+            .getOrDefault(emptyList())
+        val importedIds = imported.map { it.id }.toSet()
+        imported.filter { it.enabled && it.attachedSchemas.isNotEmpty() }
+            .forEach { ids += it.id }
+        rimeDir.listFiles()?.forEach { file ->
+            val name = file.name
+            when {
+                name.endsWith(".dict.yaml") -> {
+                    val id = name.removeSuffix(".dict.yaml")
+                    // 导入词库按记录里的启用状态决定；内置词典始终算正常使用
+                    if (id !in importedIds) ids += id
+                }
+                name.startsWith("custom_phrase") && name.endsWith(".txt") -> {
+                    ids += name.removeSuffix(".txt")
+                }
+            }
+        }
+        return ids
+    }
+
+    /** build/ 下不属于任何活跃 id 的文件（可清理：停用方案、孤儿产物）。 */
+    private fun buildClearableFiles(buildDir: File, activeIds: Set<String>): List<File> {
+        val files = buildDir.listFiles() ?: return emptyList()
+        if (activeIds.isEmpty()) return files.toList()
+        return files.filter { file ->
+            activeIds.none { id -> file.name.startsWith("$id.") }
+        }
+    }
 
     private fun clearLogs(context: Context): Boolean {
         // 正在写的文件被 FileLogger 持有句柄：删掉既不会释放空间，新日志也会丢。
