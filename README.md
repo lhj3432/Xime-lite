@@ -2,10 +2,7 @@
 
 基于 [Xime](https://github.com/ximeiorg/Xime) 的 `v3.6.0-alpha.6` 改出的**纯离线精简版安卓输入法**。源码即本仓库根目录，`app/` 是主模块。
 
-- 当前版本：**3.7.2-lite**（`versionName 3.7.2-lite` / `versionCode 20261218`）
-- 包名：`com.shurufa.ximelite`，应用名「输入法」
-- 架构：仅 `arm64-v8a`；minSdk 28 / targetSdk 35 / compileSdk 37
-- 安装包：[Releases](https://github.com/lhj3432/Xime-lite/releases)（R8 混淆 + 资源优化，V2 签名）
+- [点此查看最新发布版本](https://github.com/lhj3432/Xime-lite/releases/latest)
 
 ---
 
