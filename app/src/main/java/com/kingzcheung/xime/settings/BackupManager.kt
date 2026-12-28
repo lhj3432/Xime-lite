@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import com.kingzcheung.xime.data.InstalledItemStore
+import com.kingzcheung.xime.learning.WordLearningStore
 import com.kingzcheung.xime.data.db.XimeDatabase
 import com.kingzcheung.xime.scheme.SchemeStore
 import java.io.File
@@ -40,6 +41,14 @@ object BackupManager {
 
     /** 备份包内元数据条目前缀（保留字，rime 目录不应有同名顶层文件）。 */
     const val META_PREFIX = "_xime_backup/"
+
+    /**
+     * 学习库条目（自动记词的词频 + 搭配）。
+     *
+     * 放在 META 前缀下而不是当 rime 文件：它不是 rime 资源，恢复侧要按「本地优先」处理，
+     * 不能像 rime 文件那样直接覆盖。
+     */
+    const val LEARNING_ENTRY = "learning/learning.tsv"
 
     /** 元数据里的数据库条目前缀；恢复时先落 staging，再关库换文件。 */
     private const val DB_ENTRY_PREFIX = "database/"
@@ -142,6 +151,12 @@ object BackupManager {
                     SettingsPreferences.setPendingDictMerge(context, true)
                 }
         }
+        // 学习库若由本次恢复导入，进程内的输入法实例必须重读磁盘：否则它沿用空内存，
+        // 下一次上屏落盘就把导入数据覆盖回去（表现为「恢复成功但一个词都没有」）。
+        runCatching { WordLearningStore.reloadActiveFromDisk() }
+            .onSuccess { reloaded -> if (reloaded) Log.i(TAG, "Restore: 学习库已重新加载") }
+            .onFailure { Log.w(TAG, "Restore: 学习库重载失败", it) }
+
         // default.custom.yaml 已随包恢复。旧格式包内含 app 托管的 schema_list：
         // 强制迁移一次（列表进 prefs、从文件剥离；新格式文件无块则为无操作），
         // 再从 prefs 镜像进 default.yaml。default.yaml 本身不进包（派生基座），
@@ -260,6 +275,7 @@ object BackupManager {
                                     writeChecked(File(staged, dbName), staged, data)
                                 }
                             }
+                            rel == LEARNING_ENTRY -> restoreLearningEntry(filesDir, data)
                             // 旧版方案清单/注册表（文件所有权追踪）：模型已废弃，恢复时忽略
                             rel == SCHEME_REGISTRY_ENTRY ||
                                 rel.startsWith(SCHEME_MANIFESTS_ENTRY) -> Unit
@@ -333,6 +349,19 @@ object BackupManager {
     }
 
     /** 目标必须落在 baseDir 内（防元数据条目穿越），否则抛异常中止恢复。 */
+    /**
+     * 写入学习库，但**本机已有记录时不覆盖**。
+     *
+     * 学习数据是本地积累（越用越准），恢复一份旧包把当前习惯清零得不偿失；
+     * 只有本机为空（换机、清数据后恢复）才导入。恢复完成后再让进程内的实例重读
+     * 一次磁盘，否则输入法沿用空内存，下一次上屏就会把导入的数据覆盖掉。
+     */
+    private fun restoreLearningEntry(filesDir: File, data: ByteArray) {
+        val target = File(filesDir, LEARNING_ENTRY)
+        if (target.isFile && target.length() > 0L) return
+        writeChecked(target, filesDir, data)
+    }
+
     private fun writeChecked(target: File, baseDir: File, data: ByteArray) {
         val canonicalBase = baseDir.canonicalPath + File.separator
         if (File(target.name).isAbsolute ||
@@ -445,6 +474,12 @@ object BackupManager {
                     entries += (META_PREFIX + DB_ENTRY_PREFIX + "xime.db" + suffix) to file.readBytes()
                 }
             }
+        }
+
+        // 学习库（词频 + 搭配，纯本地积累）：换机时跟着走，否则候选排序的养成全丢
+        val learningFile = File(context.filesDir, LEARNING_ENTRY)
+        if (learningFile.isFile && learningFile.length() > 0L) {
+            entries += (META_PREFIX + LEARNING_ENTRY) to learningFile.readBytes()
         }
 
         // 插件注册表（安装记录 + 启用状态）：与 META plugins/ 下的插件包同档才有意义

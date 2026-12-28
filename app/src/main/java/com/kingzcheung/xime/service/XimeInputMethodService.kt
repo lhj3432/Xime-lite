@@ -931,6 +931,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                 // 左右边衬区：手机上键盘内容（候选栏 logo/收起按钮与按键区）避让挖孔/横屏导航栏；
                 // 平板不避让（候选栏 logo/收起按钮靠边，见 CandidateBar）；浮动键盘可拖动，同样不避让。
                 val isTabletDevice = com.kingzcheung.xime.ui.isTablet()
+                // 大屏（平板/展开折叠）键盘不再拉满整屏：占宽 88% 居中，候选栏与键面不至于被
+                // 拉得过长。Android 17 起大屏方向/尺寸限制不可退出，这条兜住展开态体验。
+                val largeScreenWidthFraction = if (isTabletDevice && !state.isFloatingMode) 0.88f else 1f
                 val horizontalInsetDp = with(density) {
                     horizontalInsetPxState.value.first.toDp() to horizontalInsetPxState.value.second.toDp()
                 }
@@ -1078,7 +1081,7 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         if (!state.isFloatingMode) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .fillMaxWidth(largeScreenWidthFraction)
                                     .height(if (state.showKeyboardResize) (state.resizePreviewHeightDp + state.keyboardBottomPaddingDp + activeBottomDp).dp else (floatingCardContentHeight + state.keyboardBottomPaddingDp + overlayPanelExtra + activeBottomDp).dp)
                                     .padding(start = keyboardMarginStartDp.dp, end = keyboardMarginEndDp.dp)
                                     .align(androidx.compose.ui.Alignment.BottomCenter)
@@ -1096,7 +1099,9 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
                         Box(
                             modifier = Modifier
 
-                                .fillMaxWidth()
+                                // 与背景同宽：大屏背景按 88% 内收居中，内容必须同比例收窄，
+                                // 否则键面/候选栏会溢出背景卡片两侧（宽度只看背景会漏）。
+                                .fillMaxWidth(largeScreenWidthFraction)
                                 .height(if (state.showKeyboardResize) (state.resizePreviewHeightDp + state.keyboardBottomPaddingDp).dp else (floatingCardContentHeight + state.keyboardBottomPaddingDp + overlayPanelExtra).dp)
                                 .align(androidx.compose.ui.Alignment.BottomCenter)
                                 .then(if (state.isFloatingMode) Modifier else Modifier.offset(y = (-activeBottomDp).dp))
@@ -1790,7 +1795,26 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         )
         applyCompactMode()
         applyWindowBackground()
+        applySecureFlagForPassword(info)
         updateCursorUpdateMonitoring()
+    }
+
+    /**
+     * 密码框给输入法窗口加 FLAG_SECURE。
+     *
+     * Android 17 起 setContentCaptureEnabled(false) 已失效，想阻止系统内容捕获/截屏只能靠窗口标志；
+     * 这里只在密码类输入框加、离开就清掉，避免连普通打字时用户也没法录屏分享皮肤。
+     */
+    private fun applySecureFlagForPassword(info: android.view.inputmethod.EditorInfo?) {
+        val win = window?.window ?: return
+        runCatching {
+            val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+            if (EditorInfoClassifier.isPasswordEditor(info ?: currentInputEditorInfo)) {
+                win.addFlags(flag)
+            } else {
+                win.clearFlags(flag)
+            }
+        }.onFailure { FileLogger.e(TAG, "applySecureFlagForPassword failed", it) }
     }
 
     /** 根据当前硬件键盘状态管理光标位置更新监听。 */
@@ -2474,6 +2498,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     private fun commitTextAndPredict(text: String, isPaste: Boolean) {
         commitTextSilently(text, isPaste)
+        // 自动记词：中文上屏文本入本地学习库（粘贴、密码框不计），供候选重排与
+        // 下一词联想使用。放在推理之前，让本轮上屏的词立刻成为下一轮的上下文。
+        if (text.isNotEmpty() && isChineseMode && !editorSecret) {
+            runCatching { predictionManager.recordCommitted(text, isPaste) }
+        }
         // 空串上屏不改变上下文，跳过本轮推理。空格/标点/数字仍要进入：预测入口会判定
         // 上下文无效并清空候选栏（见 PredictionManager.isValidPredictionContext）。
         if (isChineseMode && text.isNotEmpty()) {
@@ -2489,8 +2518,8 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
      * 联想上下文：优先取输入框光标前的真实文本（编辑既有内容、跨输入法切换也能接上），
      * 取不到时退回本会话已上屏缓冲。
      *
-     * 长度按模型上下文给（v2：64 token ≈ 90–100 字），由引擎再按 token 上限截断；
-     * 密码/终端类输入框不读输入框内容。
+     * 长度只需覆盖「上一词」（纯本地 bigram 查表，见 WordLearningStore.nextWords），
+     * 因此取最近若干字即可；密码/终端类输入框不读输入框内容。
      */
     private fun predictionContext(): String {
         var fromField = false

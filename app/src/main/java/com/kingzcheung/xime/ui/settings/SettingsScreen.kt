@@ -34,7 +34,8 @@ fun SettingsScreen(
                 onNavigateToFuzzyPinyin = { navController.navigate(SettingsRoutes.FuzzyPinyin) },
                 onNavigateToAbout = { navController.navigate(SettingsRoutes.About) },
                 onNavigateToClipboard = { navController.navigate(SettingsRoutes.Clipboard) },
-                onNavigateToBackup = { navController.navigate(SettingsRoutes.Backup) }
+                onNavigateToBackup = { navController.navigate(SettingsRoutes.Backup) },
+                onNavigateToLearning = { navController.navigate(SettingsRoutes.Learning) }
             )
         }
         composable(SettingsRoutes.Schema) {
@@ -117,19 +118,16 @@ fun SettingsScreen(
                 onBack = { navController.popBackStack() },
             )
         }
+        composable(SettingsRoutes.Learning) {
+            LearningSettingsContent(
+                onBack = { navController.popBackStack() }
+            )
+        }
         composable(SettingsRoutes.About) {
             AboutContent(
                 onBack = { navController.popBackStack() },
-                onNavigateToPrivacy = { navController.navigate(SettingsRoutes.Privacy) },
-                onNavigateToLicenses = { navController.navigate(SettingsRoutes.Licenses) },
                 onNavigateToLogViewer = { navController.navigate(SettingsRoutes.LogViewer) },
-                onNavigateToDeveloper = { navController.navigate(SettingsRoutes.Developer) },
                 onNavigateToStorageSpace = { navController.navigate(SettingsRoutes.StorageSpace) }
-            )
-        }
-        composable(SettingsRoutes.Developer) {
-            DeveloperContent(
-                onBack = { navController.popBackStack() },
             )
         }
         composable(SettingsRoutes.StorageSpace) {
@@ -139,16 +137,6 @@ fun SettingsScreen(
         }
         composable(SettingsRoutes.LogViewer) {
             LogViewerScreen(
-                onBack = { navController.popBackStack() }
-            )
-        }
-        composable(SettingsRoutes.Privacy) {
-            PrivacyPolicyContent(
-                onBack = { navController.popBackStack() }
-            )
-        }
-        composable(SettingsRoutes.Licenses) {
-            LicensesContent(
                 onBack = { navController.popBackStack() }
             )
         }

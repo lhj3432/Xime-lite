@@ -3,21 +3,25 @@ package com.kingzcheung.xime.service
 import android.content.Context
 import android.util.Log
 import com.kingzcheung.xime.association.AssociationService
+import com.kingzcheung.xime.learning.ChineseTokenizer
+import com.kingzcheung.xime.learning.LearningLookup
+import com.kingzcheung.xime.learning.WordLearningStore
+import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 联想与上下文管理。
  *
- * 精简版只保留两部分：
+ * 三部分：
  * 1. 已上屏文本缓冲（[lastCommittedText]）——「重复上次输入」与联想上下文都要用；
- * 2. 英文前缀联想（本地 trie）。
- *
- * 中文下一词联想曾依赖 MNN 模型与独立推理进程，精简版没有模型来源、也没有开关
- * 入口，候选从未出现过，现已整体移除；[getPrediction] 保留为空实现，让候选栏
- * 的调用点无需改动（行为与之前一致：始终清空联想位）。
+ * 2. 英文前缀联想（本地 trie）；
+ * 3. 中文下一词联想（本地学习库，见 [WordLearningStore]）：吃上屏文本的「词→词」搭配
+ *    统计，纯本地、越用越准，不依赖模型。
  */
 class PredictionManager(
     private val context: Context,
@@ -28,10 +32,45 @@ class PredictionManager(
         private const val TAG = "PredictionManager"
         private const val MAX_CONTEXT_LENGTH = 96
         const val MAX_ASSOCIATION_COUNT = 20
+
+        /** 重复上屏去重窗口：一次选词内的 partial/full 双提交都落在几百毫秒内。 */
+        private const val RECORD_DEDUPE_MS = 600L
     }
+
+    private val recordLock = Any()
+    private var lastRecordText = ""
+    private var lastRecordAt = 0L
 
     private var _lastCommittedText = ""
     val lastCommittedText: String get() = _lastCommittedText
+
+    /**
+     * 本地学习库（词频/最近使用/搭配），候选重排与联想共用。
+     *
+     * 必须懒加载：PredictionManager 是 XimeInputMethodService 的字段初始化对象，
+     * 那一刻 Service 还没 attachBaseContext（mBase 为 null），此时碰 context.filesDir
+     * 会直接 NPE 把服务创建流程带走——这正是「键盘进程一唤起就闪退」的原因。
+     */
+    private val learningStore: WordLearningStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        WordLearningStore(
+            directory = runCatching { File(context.filesDir, "learning") }.getOrNull(),
+            scope = serviceScope,
+        )
+    }
+
+    /** 供候选重排读取的只读视图。 */
+    val learningLookup: LearningLookup get() = learningStore
+
+    /** 学习词表是否已就绪（未就绪时不做重排，避免首屏抖动）。 */
+    val isLearningReady: Boolean get() = learningStore.isLoaded
+
+    /** 联想结果代次：退格/编码变化时自增，丢弃迟到回填，避免联想词闪动。 */
+    @Volatile
+    private var predictionGeneration = 0
+
+    /** 单次联想模式：上屏联想词后跳过紧接着那一轮推理。 */
+    @Volatile
+    private var suppressOnce = false
 
     fun appendCommittedText(text: String) {
         _lastCommittedText = (_lastCommittedText + text).takeLast(MAX_CONTEXT_LENGTH)
@@ -47,29 +86,132 @@ class PredictionManager(
         }
     }
 
-    /**
-     * 中文联想已移除，异步预测不存在「在途结果」，这两个抑制接口保留为空实现，
-     * 免得为了它们改动键盘的按键热路径（行为等价）。
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun invalidatePendingPredictions() = Unit
+    fun invalidatePendingPredictions() {
+        predictionGeneration++
+    }
 
-    fun suppressNextPredictionOnce() = Unit
+    fun suppressNextPredictionOnce() {
+        suppressOnce = true
+        predictionGeneration++
+    }
 
     fun initialize() {
         serviceScope.launch(Dispatchers.IO) {
             try {
+                learningStore.load()
+                FileLogger.i(TAG, "Learning store loaded: words ready=${learningStore.isLoaded}")
+            } catch (t: Throwable) {
+                FileLogger.e(TAG, "Failed to load learning store: ${t.message}")
+            }
+            try {
                 val ok = AssociationService.initialize(context)
                 if (ok) FileLogger.i(TAG, "Trie association initialized")
                 else FileLogger.w(TAG, "Trie association initialization failed")
-            } catch (e: Exception) {
-                FileLogger.e(TAG, "Failed to initialize association service: ${e.message}")
+            } catch (t: Throwable) {
+                FileLogger.e(TAG, "Failed to initialize association service: ${t.message}")
             }
         }
     }
 
-    /** 中文下一词联想已移除：固定回空，占位以保持候选栏调用点不变。 */
+    /**
+     * 忘掉一个词（候选被长按删除时调用）。
+     *
+     * 引擎侧删掉候选只影响 rime 词表；本地的词频/搭配还在，同一个编码下次仍会被学习
+     * 信号顶回前面，用户会觉得"删了又回来了"。这里同步清掉本地学习痕迹。
+     */
+    fun forgetWord(word: String) {
+        if (word.isEmpty()) return
+        runCatching { learningStore.forget(word) }
+            .onFailure { FileLogger.w(TAG, "forgetWord failed: ${it.message}") }
+    }
+
+    /**
+     * 清空全部学习数据（设置页「清除学习记录」）。
+     *
+     * 词频、搭配、最近上屏上下文一起清掉，候选排序立刻回到引擎原序；
+     * 同时作废在途推理，避免刚清完又冒出旧的联想结果。
+     */
+    fun clearLearning() {
+        runCatching {
+            learningStore.clear()
+            _lastCommittedText = ""
+        }.onFailure { FileLogger.w(TAG, "clearLearning failed: ${it.message}") }
+        emitEmptyAndInvalidate()
+    }
+
+    /**
+     * 自动记词入口：每次上屏后记账（粘贴不计，避免长文本污染词库）。
+     *
+     * 档位（保守/均衡/积极）在 [WordLearningStore.recordCommitted] 内按
+     * [com.kingzcheung.xime.learning.LearningProfile] 的门槛与权重生效。
+     */
+    fun recordCommitted(text: String, isPaste: Boolean = false) {
+        if (isPaste || text.isEmpty()) return
+        val profile = runCatching { SettingsPreferences.getLearningProfile(context) }
+            .getOrElse { return }
+        // 同一串短时间内的重复上屏只记一次：部分引擎会在一次选词里先 partial 再 full
+        // 提交同一段文本（九键拼接、带简繁转换的方案），不去重会把词权重直接翻倍。
+        val now = System.currentTimeMillis()
+        val key = text
+        synchronized(recordLock) {
+            if (key == lastRecordText && now - lastRecordAt < RECORD_DEDUPE_MS) return
+            lastRecordText = key
+            lastRecordAt = now
+        }
+        runCatching { learningStore.recordCommitted(text, profile) }
+            .onFailure { FileLogger.w(TAG, "recordCommitted failed: ${it.message}") }
+    }
+
+    /**
+     * 中文下一词联想：取上下文末尾的词做前词，只返回「与该词真出现过」的搭配词。
+     *
+     * 不用全局高频词补位：没有搭配证据时的补位词与上文无关，读起来像乱猜，
+     * 搭配不足时宁可少给几个。
+     *
+     * 句尾是标点/空格/英文时不联想（上下文已断句）。
+     */
     fun getPrediction(contextText: String) {
+        if (suppressOnce) {
+            suppressOnce = false
+            emitEmptyAndInvalidate()
+            return
+        }
+        val profile = runCatching { SettingsPreferences.getLearningProfile(context) }
+            .getOrElse {
+                emitEmptyAndInvalidate()
+                return
+            }
+        val tail = runCatching {
+            ChineseTokenizer.trailingToken(contextText, isKnown = { learningStore.isKnownWord(it) })
+        }.getOrNull()
+        if (tail.isNullOrEmpty()) {
+            emitEmptyAndInvalidate()
+            return
+        }
+        val generation = ++predictionGeneration
+        serviceScope.launch(Dispatchers.Default) {
+            val next = try {
+                learningStore.nextWords(tail, profile.associationLimit)
+            } catch (e: Exception) {
+                Log.e(TAG, "Chinese association failed", e)
+                emptyList()
+            }
+            withContext(Dispatchers.Main) {
+                // 迟到的结果（上下文已变）直接丢弃；空结果也要清空联想位，
+                // 否则上一轮的联想词会一直挂在候选栏右边（换应用/换话题后尤其明显）。
+                if (generation == predictionGeneration) onPredictionResult(next)
+            }
+        }
+    }
+
+    /**
+     * 清空联想位并作废在途推理。
+     *
+     * 必须同时 `predictionGeneration++`：只清空不作废的话，上一轮还在跑的推理
+     * 回来时代次仍然相等，会把刚清掉的联想词重新填上（"清了又冒出来"）。
+     */
+    private fun emitEmptyAndInvalidate() {
+        predictionGeneration++
         onPredictionResult(emptyList())
     }
 

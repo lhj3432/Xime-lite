@@ -32,6 +32,8 @@ object SettingsPreferences {
     private const val KEY_PREDICTION_SELECTED_MODEL = "prediction_selected_model"
     private const val KEY_SPACE_COMMIT_ASSOCIATION = "space_commit_association"
     private const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
+    /** 自动记词强度档位（conservative/balanced/aggressive），默认均衡。 */
+    private const val KEY_LEARNING_PROFILE = "learning_profile"
     
     /** 默认主题 ID，可从 xime.yaml 的 style.color_scheme 初始化。 */
     @JvmStatic
@@ -409,6 +411,24 @@ object SettingsPreferences {
 
     fun setAssociationSingleMode(context: Context, single: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_ASSOCIATION_SINGLE_MODE, single).apply()
+    }
+
+    /**
+     * 自动记词强度：保守/均衡/积极三档，默认均衡。
+     *
+     * 档位决定「记什么词、记多重、多久衰减、候选重排幅度多大」，
+     * 学习数据本身始终本地存储（files/learning/learning.tsv）。
+     */
+    fun getLearningProfile(context: Context): com.kingzcheung.xime.learning.LearningProfile =
+        com.kingzcheung.xime.learning.LearningProfile.fromId(
+            getPrefs(context).getString(KEY_LEARNING_PROFILE, null)
+        )
+
+    fun setLearningProfile(
+        context: Context,
+        profile: com.kingzcheung.xime.learning.LearningProfile,
+    ) {
+        getPrefs(context).edit().putString(KEY_LEARNING_PROFILE, profile.id).apply()
     }
     
     /** 横屏时是否使用分体键盘，默认关闭，由用户按需开启。 */

@@ -1,5 +1,7 @@
 package com.kingzcheung.xime.service
 
+import com.kingzcheung.xime.learning.CandidateRanker
+import com.kingzcheung.xime.learning.ChineseTokenizer
 import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.buildT9DisplayState
@@ -11,6 +13,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 重排结果：显示文本/注释与每项的引擎候选下标（点选走引擎，所以映射必须跟着一起换）。 */
+private data class RankedCandidates(
+    val texts: List<String>,
+    val comments: List<String>,
+    val engineIndices: List<Int>,
+    val reordered: Boolean,
+)
+
 /**
  * 输入会话组合/UI 更新与方案开关。
  *
@@ -18,6 +28,57 @@ import kotlinx.coroutines.withContext
  * 方案名称/开关刷新与切换、T9 切离提交等逻辑。共享状态通过 service 引用访问。
  */
 internal class ImeSessionController(private val service: XimeInputMethodService) {
+
+    /**
+     * 候选实时重排（仅非 T9、中文模式、且学习词表已就绪）。
+     *
+     * 用本地学习信号（词频/最近使用/上下文搭配）在原始位次上做有限幅度上移，
+     * 返回的 [RankedCandidates.engineIndices] 供 candidateActions 使用——
+     * 点选仍然落到正确的引擎候选，不会因为显示重排而「点 A 上 B」。
+     */
+    private fun rankForLearning(
+        texts: List<String>,
+        comments: List<String>,
+        isAscii: Boolean,
+        isT9: Boolean = false,
+        composingTail: String = "",
+    ): RankedCandidates {
+        val identity = RankedCandidates(texts, comments, texts.indices.toList(), reordered = false)
+        if (isAscii || texts.size < 2) return identity
+        // 学习链路整体兜底：任何异常都退回引擎原始顺序，绝不把异常抛进上屏/刷新流程
+        val order = runCatching {
+            if (!service.predictionManager.isLearningReady) return@runCatching null
+            val profile = SettingsPreferences.getLearningProfile(service)
+            val lookup = service.predictionManager.learningLookup
+            // 九键：正在组合的 partial 段还没上屏，但用户眼里的"上文"就是它，
+            // 续接候选要接着它排；没有 partial 时退回全局上一词。
+            val prev = if (composingTail.isNotEmpty() && lookup != null) {
+                ChineseTokenizer
+                    .trailingToken(composingTail, isKnown = lookup::isKnownWord)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: lookup.lastToken
+            } else {
+                lookup?.lastToken ?: ""
+            }
+            CandidateRanker.rankOrder(
+                candidates = texts,
+                lookup = lookup,
+                profile = profile,
+                prev = prev,
+                // 九键首选位固定：空格与首选上屏都按引擎第 0 个候选走，
+                // 让学习信号只调整 1..N 位，避免"显示第一、上屏第二"。
+                pinFirst = isT9,
+            )
+        }.getOrNull() ?: return identity
+        if (order == texts.indices.toList()) return identity
+        return RankedCandidates(
+            texts = order.map { texts[it] },
+            comments = order.map { comments.getOrElse(it) { "" } },
+            engineIndices = order,
+            reordered = true,
+        )
+    }
+
     internal fun applyComposition(
         composition: com.kingzcheung.xime.rime.RimeComposition,
     ) {
@@ -53,6 +114,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val displayComments: List<String>
         val isComposing: Boolean
         var t9CandidateActions: List<CandidateAction> = emptyList()
+        var rankedActions: List<CandidateAction> = emptyList()
         if (isT9Schema) {
             // T9 编码显示永不回退原始数字 input：preedit 缺失，或含未转换数字
             //（合成切不出词时引擎把原始输入当编码回退，如全拼+简拼混合态）时，
@@ -67,22 +129,47 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 "T9 display: enginePreedit='$preeditText' rawPreedit='$rawPreedit' input='$inputText' partials=${service.t9PartialSegments.size}"
             )
             // preedit 转换由 C++ t9_filter 完成，Kotlin 侧直接使用引擎输出的 preedit
+            // 九键候选学习重排：等长的一屏同音候选里，把用户常用的词/贴合上文的词
+            // 往前挪（首位固定，避免和空格首选上屏错位）。注释跟着文本一起换，点选时
+            // C++ 仍按 (comment, text) 定位，不会错码。
+            val t9Ranked = rankForLearning(
+                texts = t9FilteredTexts,
+                comments = t9FilteredComments,
+                isAscii = isAsciiMode,
+                isT9 = true,
+                composingTail = service.t9PartialSegments.joinToString("") { it.text },
+            )
             val display = buildT9DisplayState(
-                service.t9PartialSegments.map { it.text }, rawPreedit, inputText, t9FilteredTexts, t9FilteredComments
+                service.t9PartialSegments.map { it.text }, rawPreedit, inputText,
+                t9Ranked.texts, t9Ranked.comments
             )
             displayText = display.displayText
             displayCandidates = display.displayCandidates
             displayComments = display.displayComments
             isComposing = display.isComposing
-            t9CandidateActions = display.displayCandidates.indices.map { CandidateAction.engine(it) }
+            // 右选/长按删除都按显示位置取词，重排后必须把「显示位 → 引擎位」映射带过去，
+            // 否则长按删除会删到同位置上的另一个词。只在两列表长度一致时启用映射
+            //（RightCommit 展示态会把候选替换成单个 partial 词，此时保持恒等映射）。
+            t9CandidateActions = if (
+                t9Ranked.reordered && display.displayCandidates.size == t9Ranked.engineIndices.size
+            ) {
+                t9Ranked.engineIndices.map { CandidateAction.engine(it) }
+            } else {
+                display.displayCandidates.indices.map { CandidateAction.engine(it) }
+            }
         } else {
             // 非 T9 方案：preeditText 用引擎回显（带音节分隔符，如全拼 ni'hao）供候选栏展示；
             // inputText 保留原始键入串（无分隔）——空格/切模式等提交路径会把它直接上屏，
             // 不能混入回显字符。历史上曾整体用 input 规避自装双拼插件的展开编码显示，
             // 代价是全拼丢失分隔符；现仅显示层恢复 librime 标准回显。
             displayText = if (preeditText.isNotEmpty()) preeditText else inputText
-            displayCandidates = filteredTexts
-            displayComments = filteredComments
+            // 学习重排：中文模式按词频/最近使用/上下文搭配做有限位次调整
+            val ranked = rankForLearning(filteredTexts, filteredComments, isAsciiMode)
+            displayCandidates = ranked.texts
+            displayComments = ranked.comments
+            if (ranked.reordered) {
+                rankedActions = ranked.engineIndices.map { CandidateAction.engine(it) }
+            }
             isComposing = inputText.isNotEmpty()
         }
 
@@ -102,7 +189,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             isShowingRecentClipboard = false,
             hasNextPage = hasNextPage,
             hasPrevPage = hasPrevPage,
-            candidateActions = if (isT9Schema) t9CandidateActions else emptyList(),
+            candidateActions = if (isT9Schema) t9CandidateActions else rankedActions,
             preeditCaretPos = displayCaretOffset(displayText, inputText)
         )
         if (isAsciiMode != service.uiState.value.isAsciiMode) {
@@ -147,7 +234,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         try {
             // 1 = 光标落到编码末尾；该参数挪不动组合区内的光标（真机实测 1..6 都落在末尾），
             // 编码内编辑光标只能在写入后 setSelection。
-            ic.setComposingText(displayText, 1)
+            // API 37 起顺带带上 TextAttribute（是否含已选候选），让 TalkBack 能区分拼音编码与候选定案。
+            ComposingTextCompat.setComposingText(
+                ic,
+                displayText,
+                1,
+                suggestionSelected = ComposingTextCompat.looksLikeSelectedCandidate(displayText),
+            )
         } finally {
             ic.endBatchEdit()
         }
@@ -251,6 +344,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         val displayCandidates: List<String>
         val displayComments: List<String>
         val isComposing: Boolean
+        var rankedActions: List<CandidateAction> = emptyList()
         if (isT9Schema) {
             // 同 applyComposition：T9 编码显示永不回退原始数字 input，
             // preedit 缺失或含未转换数字时保留上一帧字母编码
@@ -270,8 +364,13 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             // 非 T9 方案：preeditText 用引擎回显（带音节分隔符，如全拼 ni'hao），空则回退 input；
             // inputText 保留原始键入串供提交路径直接上屏（见 applyComposition 注释）。
             displayText = if (result.preeditText.isNotEmpty()) result.preeditText else result.inputText
-            displayCandidates = filteredTexts
-            displayComments = filteredComments
+            // 学习重排：与 applyComposition 同一套规则
+            val ranked = rankForLearning(filteredTexts, filteredComments, isAsciiMode)
+            displayCandidates = ranked.texts
+            displayComments = ranked.comments
+            if (ranked.reordered) {
+                rankedActions = ranked.engineIndices.map { CandidateAction.engine(it) }
+            }
             isComposing = result.inputText.isNotEmpty()
         }
 
@@ -290,7 +389,7 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             isShowingRecentClipboard = false,
             hasNextPage = result.hasNextPage,
             hasPrevPage = result.hasPrevPage,
-            candidateActions = emptyList(),
+            candidateActions = rankedActions,
             preeditCaretPos = displayCaretOffset(displayText, result.inputText)
         )
         service.uiState.value = service.uiState.value.copy(isAsciiMode = isAsciiMode)

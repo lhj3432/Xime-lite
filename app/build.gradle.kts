@@ -11,6 +11,8 @@ plugins {
 }
 
 apply(from = "build-logic/tasks-native.gradle.kts")
+// 16 KB 页对齐门禁（targetSdk 36+ 硬要求）
+apply(from = "build-logic/verify-page-alignment.gradle.kts")
 
 // 获取 Git 提交哈希
 fun getGitHash(): String {
@@ -49,9 +51,9 @@ android {
     defaultConfig {
         applicationId = "com.shurufa.ximelite"
         minSdk = 28
-        targetSdk = 35
-        versionCode = 20261218
-        versionName = "3.7.2-lite"
+        targetSdk = 37
+        versionCode = 20270102
+        versionName = "3.9.3"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

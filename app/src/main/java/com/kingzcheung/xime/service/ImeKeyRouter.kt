@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import com.kingzcheung.xime.service.CandidateAction
 import com.kingzcheung.xime.keyboard.OverlayRoute
+import com.kingzcheung.xime.learning.AutoLearnPolicy
 import com.kingzcheung.xime.rime.RimeCandidate
 import com.kingzcheung.xime.rime.resolveRimeCandidateIndex
 import com.kingzcheung.xime.settings.SettingsPreferences
@@ -1029,7 +1030,11 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 )
             }
             // 用户词典调频：记忆实际上屏文本（后台线程，rimeLock 保护）。
-            if (isT9 && fullCommitText.isNotEmpty() && fullCommitPinyin.isNotEmpty()) {
+            // 先过自动记词准入：纯汉字、长度合理、音节数与字数一致，且同一次选词里
+            // partial+full 双提交的同一串只记一次。
+            if (isT9 && fullCommitText.isNotEmpty() && fullCommitPinyin.isNotEmpty() &&
+                AutoLearnPolicy.shouldMemorize(fullCommitText, fullCommitPinyin)
+            ) {
                 service.rimeEngine.t9Memorize(fullCommitText, fullCommitPinyin)
             }
             // T9 跳过了 service.rimeEngine.commit()，需显式清除 RIME composition，
@@ -1288,6 +1293,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "DeleteCandidate: text='$text' display=$displayIndex engine=$engineIndex ok=$ok"
             )
             if (ok) {
+                // 引擎侧删除成功：本地学习库同步忘掉该词，避免下次又被学习信号顶回来
+                service.predictionManager.forgetWord(text)
                 withContext(Dispatchers.Main) {
                     service.updateUI()
                 }
@@ -1395,6 +1402,8 @@ internal class ImeKeyRouter(private val service: XimeInputMethodService) {
                 "deleteCandidateGlobal: text='$text' index=$globalIndex ok=$ok"
             )
             if (!ok) return@postRimeJob
+            // 全局列表删除同样清掉本地学习痕迹
+            service.predictionManager.forgetWord(text)
             withContext(Dispatchers.Main) {
                 service.updateUI()
             }

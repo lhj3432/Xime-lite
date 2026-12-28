@@ -8,7 +8,6 @@ import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,22 +17,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.twotone.OpenInNew
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.twotone.BugReport
-import androidx.compose.material.icons.twotone.Code
-import androidx.compose.material.icons.twotone.Description
-import androidx.compose.material.icons.twotone.PrivacyTip
 import androidx.compose.material.icons.twotone.Storage
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,32 +36,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kingzcheung.xime.BuildConfig
-import com.kingzcheung.xime.settings.SettingsPreferences
-import com.kingzcheung.xime.util.FileLogger
-
-data class LicenseItem(
-    val name: String,
-    val license: String,
-    val url: String
-)
 
 object AppInfo {
     val versionName: String = BuildConfig.VERSION_NAME
@@ -77,93 +55,16 @@ object AppInfo {
     
     val androidVersion: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
     val deviceModel: String = "${Build.MANUFACTURER} ${Build.MODEL}"
-    
-    val dependencies = listOf(
-        LicenseItem(
-            name = tr(R.string.app_name),
-            license = "GPL-3.0",
-            url = "https://github.com/lhj1618GitHub/Xime-lite"
-        ),
-        LicenseItem(
-            name = "librime",
-            license = "BSD-3-Clause",
-            url = "https://github.com/rime/librime"
-        ),
-        LicenseItem(
-            name = "AndroidX Core",
-            license = "Apache-2.0",
-            url = "https://developer.android.com/jetpack/androidx"
-        ),
-        LicenseItem(
-            name = "Jetpack Compose",
-            license = "Apache-2.0",
-            url = "https://developer.android.com/jetpack/compose"
-        ),
-        LicenseItem(
-            name = "Material Design Icons",
-            license = "Apache-2.0",
-            url = "https://fonts.google.com/icons"
-        ),
-        LicenseItem(
-            name = "Kotlin",
-            license = "Apache-2.0",
-            url = "https://kotlinlang.org"
-        ),
-        LicenseItem(
-            name = "Navigation Compose",
-            license = "Apache-2.0",
-            url = "https://developer.android.com/jetpack/compose/navigation"
-        ),
-        LicenseItem(
-            name = "Lifecycle",
-            license = "Apache-2.0",
-            url = "https://developer.android.com/jetpack/androidx/releases/lifecycle"
-        ),
-        LicenseItem(
-            name = "Boost",
-            license = "BSL-1.0",
-            url = "https://www.boost.org"
-        ),
-        LicenseItem(
-            name = "OpenCC (Open Chinese Convert)",
-            license = "Apache-2.0",
-            url = "https://github.com/BYVoid/OpenCC"
-        )
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutContent(
     onBack: () -> Unit,
-    onNavigateToPrivacy: () -> Unit,
-    onNavigateToLicenses: () -> Unit,
     onNavigateToLogViewer: () -> Unit = {},
-    onNavigateToDeveloper: () -> Unit = {},
     onNavigateToStorageSpace: () -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
-    val context = LocalContext.current
-    var verboseLoggingEnabled by remember {
-        mutableStateOf(SettingsPreferences.isVerboseLoggingEnabled(context))
-    }
-    // 彩蛋入口：1.5 秒内连点"设备信息"卡片 7 次解锁"开发者选项"（平时隐藏，
-    // 页内收纳手写数据采集 / 插件开发模式等开发者功能）
-    var captureTapCount by remember { mutableStateOf(0) }
-    var lastCaptureTapMs by remember { mutableStateOf(0L) }
-    var devUnlocked by rememberSaveable { mutableStateOf(false) }
-    fun onDeviceInfoTapped() {
-        val now = System.currentTimeMillis()
-        if (now - lastCaptureTapMs > 1500L) captureTapCount = 0
-        lastCaptureTapMs = now
-        captureTapCount++
-        if (captureTapCount >= 7) {
-            captureTapCount = 0
-            devUnlocked = true
-            android.widget.Toast.makeText(context, tr(R.string.s_yijiesuokaifazherukou), android.widget.Toast.LENGTH_SHORT).show()
-        }
-    }
-    
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
@@ -232,7 +133,7 @@ fun AboutContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { uriHandler.openUri("https://github.com/lhj1618GitHub/Xime-lite/releases") },
+                                .clickable { uriHandler.openUri("https://github.com/lhj3432/Xime-lite/releases/latest") },
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -253,51 +154,7 @@ fun AboutContent(
                 }
             }
             
-            // 源代码
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            uriHandler.openUri("https://github.com/lhj1618GitHub/Xime-lite")
-                        },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.TwoTone.Code,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tr(R.string.s_yuandaima),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = "github.com/lhj1618GitHub/Xime-lite",
-                                fontSize = 12.sp,
-                                color = settingsSecondaryColor()
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-            
-            // 链接项
+            // 链接项：只留排障与存储入口，隐私策略/开源许可证/开发者选项已移出本页
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -305,26 +162,6 @@ fun AboutContent(
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column {
-                        SettingsItem(
-                            icon = Icons.TwoTone.PrivacyTip,
-                            title = tr(R.string.s_yinsicelve),
-                            onClick = onNavigateToPrivacy
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 72.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        SettingsItem(
-                            icon = Icons.TwoTone.Description,
-                            title = tr(R.string.s_kaiyuanxukezheng),
-                            onClick = onNavigateToLicenses
-                        )
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 72.dp),
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
                         SettingsItem(
                             icon = Icons.TwoTone.BugReport,
                             title = tr(R.string.s_rizhichakanqi),
@@ -340,40 +177,6 @@ fun AboutContent(
                             title = tr(R.string.s_cunchukongjian),
                             onClick = onNavigateToStorageSpace
                         )
-                        if (devUnlocked) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 72.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsItem(
-                                icon = Icons.Default.Code,
-                                title = tr(R.string.s_kaifazhexuanxiang),
-                                onClick = onNavigateToDeveloper
-                            )
-                        }
-                        if (BuildConfig.DEBUG) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 72.dp),
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                            )
-                            SettingsItem(
-                                icon = Icons.TwoTone.BugReport,
-                                title = tr(R.string.s_diaoshirizhi),
-                                onClick = {},
-                                trailing = {
-                                    Switch(
-                                        checked = verboseLoggingEnabled,
-                                        onCheckedChange = { enabled ->
-                                            verboseLoggingEnabled = enabled
-                                            SettingsPreferences.setVerboseLoggingEnabled(context, enabled)
-                                            FileLogger.setVerboseLoggingEnabled(enabled)
-                                        }
-                                    )
-                                }
-                            )
-                        }
                     }
                 }
             }
@@ -388,7 +191,6 @@ fun AboutContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onDeviceInfoTapped() }
                             .padding(16.dp)
                     ) {
                         Text(
@@ -461,224 +263,5 @@ private fun InfoRow(label: String, value: String) {
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurface
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PrivacyPolicyContent(
-    onBack: () -> Unit
-) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            TopAppBar(
-                title = { Text(tr(R.string.s_yinsicelve)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = tr(R.string.s_fanhui)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        }
-    ) { paddingValues ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 16.dp)
-        ) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Text(
-                            text = tr(R.string.s_ximayinsicelve),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_yinsicelvzhaiyao),
-                            content = tr(R.string.s_yinsicelvzhaiyaoshuoming)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_shiyongfanwei),
-                            content = tr(R.string.s_shiyongfanweishuoming)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_shujushouji),
-                            content = tr(R.string.s_ximabushoujirenhegerenshenfenx_7e0f8)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_shuruneirong),
-                            content = tr(R.string.s_nindesuoyoushuruneirongjinbaoc_31812)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_bendicunchu),
-                            content = tr(R.string.s_ximajiangyonghushezhi_yonghuci_e9dfb)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_yingyongquanxian),
-                            content = "· 振动：按键触感反馈\n· 唤醒锁：保持输入法进程在后台稳定运行\n\n本版本不申请网络、录音、通讯录、定位、相机、短信等权限。"
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_jiantiebanhetongbu),
-                            content = "剪贴板历史只保存在本机，系统剪贴板仅在键盘显示时读取，用于展示最近条目。本版本不含任何同步通道：内容不会离开设备。"
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_shujugongxiang),
-                            content = tr(R.string.s_shujugongxiangshuoming)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_shujuanquan),
-                            content = tr(R.string.s_shujuanquanshuoming)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_nidekongzhi),
-                            content = tr(R.string.s_nidekongzhishuoming)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_weichengnianren),
-                            content = tr(R.string.s_weichengnianrenshuoming)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_celuegengxin),
-                            content = tr(R.string.s_celuegengxinshuoming)
-                        )
-                        
-                        PrivacySection(
-                            title = tr(R.string.s_kaiyuan),
-                            content = tr(R.string.s_ximashikaiyuanruanjian_yuandai_3c8a7)
-                        )
-                        
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = tr(R.string.s_gengxinriqi_2026nian4yue),
-                            fontSize = 12.sp,
-                            color = settingsSecondaryColor()
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PrivacySection(title: String, content: String) {
-    Column(modifier = Modifier.padding(vertical = 8.dp)) {
-        Text(
-            text = title,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Medium
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = content,
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            lineHeight = 20.sp
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LicensesContent(
-    onBack: () -> Unit
-) {
-    val uriHandler = LocalUriHandler.current
-    
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            TopAppBar(
-                title = { Text(tr(R.string.s_kaiyuanxukezheng)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = tr(R.string.s_fanhui)
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        }
-    ) { paddingValues ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(AppInfo.dependencies) { item ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            uriHandler.openUri(item.url)
-                        },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = item.name,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = item.license,
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
     }
 }

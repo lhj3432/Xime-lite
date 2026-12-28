@@ -125,6 +125,14 @@ internal class ImeSchemaController(private val service: XimeInputMethodService) 
             service.startActivity(intent)
         } catch (e: Exception) {
             FileLogger.e(XimeInputMethodService.TAG, "Failed to open settings", e)
+            // Android 17 收紧了后台启动 Activity：被拦时别静默失败，给个能自救的提示。
+            runCatching {
+                Toast.makeText(
+                    service,
+                    tr(R.string.s_dakai_shezhi_shibai),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
     

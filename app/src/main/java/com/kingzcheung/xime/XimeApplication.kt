@@ -37,6 +37,26 @@ class XimeApplication : Application(), ImageLoaderFactory {
             .build()
     }
     
+    /**
+     * Android 17 的应用内存限制器会以 MemoryLimiter 名义结束进程，输入法常驻进程被杀
+     * 表现为「键盘莫名消失」。这里把最近几次退出原因写进日志，方便用户反馈时定位。
+     */
+    private fun logMemoryLimitExits() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val am = getSystemService(android.app.ActivityManager::class.java) ?: return
+            am.getHistoricalProcessExitReasons(packageName, 0, 5).forEach { e ->
+                val desc = e.description ?: ""
+                if (e.reason == 17 || desc.contains("MemoryLimiter")) {
+                    FileLogger.w(
+                        TAG,
+                        "进程疑似被内存限制器结束: reason=${e.reason} desc=$desc ts=${e.timestamp}"
+                    )
+                }
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "XimeApplication"
 
@@ -66,6 +86,7 @@ class XimeApplication : Application(), ImageLoaderFactory {
         })
 
         FileLogger.init(this)
+        logMemoryLimitExits()
         AppFonts.initialize(this)
         // 键盘配置预热：IME 服务启动时通常已装载，避免在 onStartInput 前同步解析 xime.yaml。
         applicationScope.launch {

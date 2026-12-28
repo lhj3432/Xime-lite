@@ -209,20 +209,14 @@
     <string name="s_meiyoukeyongdeshurufangan">没有可用的输入方案</string>
     <string name="s_meiyoukeyongdefangankaiguan">没有可用的方案开关</string>
     <string name="s_xima">曦码</string>
-    <string name="s_yijiesuokaifazherukou">已解锁开发者入口</string>
     <string name="s_guanyu">关于</string>
     <string name="s_xima_xime">曦码（Xime）</string>
     <string name="s_jiyurime_goujian_zhichiwubi_pi_a444c">基于 Rime 构建的离线输入法，内置简体拼音与拼音九键。</string>
     <string name="s_banben">版本 %1$s (%2$s)</string>
     <string name="s_goujian">构建: %1$s</string>
     <string name="s_chakanzuixinbanben">查看最新版本</string>
-    <string name="s_yuandaima">源代码</string>
-    <string name="s_yinsicelve">隐私策略</string>
-    <string name="s_kaiyuanxukezheng">开源许可证</string>
     <string name="s_rizhichakanqi">日志查看器</string>
     <string name="s_cunchukongjian">存储空间</string>
-    <string name="s_kaifazhexuanxiang">开发者选项</string>
-    <string name="s_diaoshirizhi">调试日志</string>
     <string name="s_shebeixinxi">设备信息</string>
     <string name="s_xitongbanben">系统版本</string>
     <string name="s_shebeixinghao">设备型号</string>
@@ -297,7 +291,6 @@
     <string name="s_duanyu">短语</string>
     <string name="s_bianma">编码</string>
     <string name="s_quanzhong_kexuan_yuedayueyouxian">权重（可选，越大越优先）</string>
-    <string name="s_kaifazhegongnengjinyongyushuju_9fa06">开发者功能仅用于数据采集与插件调试，普通用户无需开启。</string>
     <string name="s_cikuguanli">词库管理</string>
     <string name="s_cikuneirong">词库内容</string>
     <string name="s_ciku_daoruchenggong">已导入词库「%1$s」：%2$s 条，挂到「%3$s」</string>
@@ -656,4 +649,30 @@
     <string name="s_cikubeifenshibai">词库备份失败：%1$s</string>
     <string name="s_xierudaoxiazaimulushibai">写入系统下载目录失败</string>
     <string name="s_gongx_tiaociku">共 %1$s 条（导入词库 %2$s 本、用户词库 %3$s 条、快捷短语 %4$s 条）</string>
+
+    <!-- 输入学习：自动记词档位 / 中文下一词联想 -->
+    <string name="s_shuruxuexi">输入学习</string>
+    <string name="s_shuruxuexi_jianjie">按你的上屏习惯学习词语搭配，实时调整候选排序与下一词联想（全部本地完成）</string>
+    <string name="s_zidongjici_qiangdu">自动记词强度</string>
+    <string name="s_jici_baoshou">保守</string>
+    <string name="s_jici_baoshou_shuoming">只记确认过的两字以上词语，用过两次才影响排序，词库最干净</string>
+    <string name="s_jici_junheng">均衡</string>
+    <string name="s_jici_junheng_shuoming">选词即记，按使用频次与最近使用加权，单字减半（推荐）</string>
+    <string name="s_jici_jiji">积极</string>
+    <string name="s_jici_jiji_shuoming">任何上屏都记账，权重更高、衰减更慢，上手最快但可能记住错词</string>
+    <string name="s_lianxiangxingwei">中文联想行为</string>
+    <string name="s_xuexishuju">学习数据</string>
+    <string name="s_konggelianxiangci">空格上屏联想词</string>
+    <string name="s_konggelianxiangci_shuoming">有联想候选时，按空格直接上屏第一个联想词</string>
+    <string name="s_dancilianxiang">单次联想</string>
+    <string name="s_dancilianxiang_shuoming">联想词上屏后只推理一次，不再连续联想</string>
+    <string name="s_qingchuxuexijilu">清除学习记录</string>
+    <string name="s_qingchuxuexijilu_shuoming">清空本地学到的词频与搭配，候选排序恢复到默认顺序</string>
+    <string name="s_qingchuxuexijilu_wancheng">已清除学习记录</string>
+    <string name="s_dakai_shezhi_shibai">打开设置失败，请从桌面图标进入</string>
+    <string name="s_xuexijilu_tongji">已学习 %1$d 个词、%2$d 条搭配</string>
+    <string name="s_xuexijilu_weikong">还没有学习记录</string>
+    <string name="s_xuexijilu_duquzhong">正在统计学习记录…</string>
+    <string name="s_qingchuxuexijilu_queren">清除学习记录？</string>
+    <string name="s_qingchuxuexijilu_queren_shuoming">将删除 %1$d 个词与 %2$d 条搭配，候选排序回到默认顺序，且无法撤销。</string>
 </resources>
