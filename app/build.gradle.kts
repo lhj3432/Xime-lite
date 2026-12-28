@@ -174,7 +174,8 @@ android {
 }
 
 android.applicationVariants.all {
-    val appName = "Xime"
+    // 产物名与 GitHub Release 附件保持一致：Xime-lite-<版本>-<ABI>.apk（后续版本沿用）
+    val appName = "Xime-lite"
     outputs.all {
         val abi = filters.find { it.filterType.toString() == "ABI" }?.identifier ?: "arm64-v8a"
         (this as BaseVariantOutputImpl).outputFileName = "$appName-$versionName-$abi.apk"
