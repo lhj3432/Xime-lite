@@ -1,10 +1,15 @@
 package com.kingzcheung.xime.service
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.util.Log
 import com.kingzcheung.xime.association.AssociationService
 import com.kingzcheung.xime.learning.ChineseTokenizer
 import com.kingzcheung.xime.learning.LearningLookup
+import com.kingzcheung.xime.learning.LearningProfile
 import com.kingzcheung.xime.learning.WordLearningStore
 import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.util.FileLogger
@@ -35,6 +40,14 @@ class PredictionManager(
 
         /** 重复上屏去重窗口：一次选词内的 partial/full 双提交都落在几百毫秒内。 */
         private const val RECORD_DEDUPE_MS = 600L
+
+        /**
+         * 省电模式下的落盘间隔下限（毫秒）。
+         *
+         * 系统进省电模式说明电量紧张，此刻把学习库写入延到 60 s 一次，比让用户手动
+         * 去设置页改档位更省心；退出省电模式自动回到用户自己选的档位。
+         */
+        private const val POWER_SAVE_MIN_IDLE_MS = 60_000L
     }
 
     private val recordLock = Any()
@@ -55,7 +68,49 @@ class PredictionManager(
         WordLearningStore(
             directory = runCatching { File(context.filesDir, "learning") }.getOrNull(),
             scope = serviceScope,
-        )
+        ).also { store ->
+            store.saveIdleMs = effectiveSaveIdleMs()
+            registerPowerSaveListener()
+        }
+    }
+
+    /** 用户选择的落盘间隔（毫秒）。 */
+    private fun selectedSaveIdleMs(): Long = runCatching {
+        SettingsPreferences.getLearningSaveIdleSec(context) * 1000L
+    }.getOrDefault(WordLearningStore.DEFAULT_SAVE_IDLE_MS)
+
+    private fun isPowerSaveActive(): Boolean = runCatching {
+        (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+            ?.isPowerSaveMode == true
+    }.getOrDefault(false)
+
+    /**
+     * 实际生效的落盘间隔：省电模式下不低于 [POWER_SAVE_MIN_IDLE_MS]。
+     *
+     * 「立即保存」档在省电模式下同样被抬到 60 s——用户此刻要的是续航，而键盘隐藏、
+     * 服务销毁时仍有补写兜底，不会真丢。
+     */
+    private fun effectiveSaveIdleMs(): Long {
+        val selected = selectedSaveIdleMs()
+        return if (isPowerSaveActive()) maxOf(selected, POWER_SAVE_MIN_IDLE_MS) else selected
+    }
+
+    private fun applySaveIdle() {
+        runCatching { learningStore.saveIdleMs = effectiveSaveIdleMs() }
+    }
+
+    private var powerSaveReceiver: BroadcastReceiver? = null
+
+    /** 监听省电模式开关（系统广播，无需导出标志）。 */
+    private fun registerPowerSaveListener() {
+        if (powerSaveReceiver != null) return
+        runCatching {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) = applySaveIdle()
+            }
+            context.registerReceiver(receiver, IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+            powerSaveReceiver = receiver
+        }
     }
 
     /** 供候选重排读取的只读视图。 */
@@ -131,6 +186,67 @@ class PredictionManager(
      * 词频、搭配、最近上屏上下文一起清掉，候选排序立刻回到引擎原序；
      * 同时作废在途推理，避免刚清完又冒出旧的联想结果。
      */
+    /**
+     * 学习档位缓存。
+     *
+     * 原来每条上屏文本、每轮联想都要 `SettingsPreferences.getLearningProfile()`
+     * 读一次 SP（binder + 反序列化）；输入法每个按键都贴着走，这一读能省就省。
+     * 用偏好监听器失效，改档位立即生效。
+     */
+    @Volatile
+    private var cachedProfile: LearningProfile? = null
+
+    private var profilePrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    private fun learningProfile(): LearningProfile {
+        cachedProfile?.let { return it }
+        val value = runCatching { SettingsPreferences.getLearningProfile(context) }
+            .getOrDefault(LearningProfile.BALANCED)
+        cachedProfile = value
+        if (profilePrefsListener == null) {
+            runCatching {
+                val prefs = SettingsPreferences.getPrefsPublic(context)
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                    when (key) {
+                        "learning_profile" -> cachedProfile = runCatching {
+                            SettingsPreferences.getLearningProfile(context)
+                        }.getOrNull()
+                        // 落盘间隔改动后立刻作用于下一次记词，不必等键盘重启
+                        "learning_save_idle_sec" -> applySaveIdle()
+                    }
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                profilePrefsListener = listener
+            }
+        }
+        return value
+    }
+
+    /** 当前学习档位（内存缓存，热路径不读 SP）。 */
+    fun currentProfile(): LearningProfile =
+        runCatching { learningProfile() }.getOrDefault(LearningProfile.BALANCED)
+
+    /** 服务销毁时释放监听器（省电模式广播 + 偏好变化）。 */
+    fun release() {
+        runCatching {
+            powerSaveReceiver?.let { context.unregisterReceiver(it) }
+        }
+        powerSaveReceiver = null
+        profilePrefsListener?.let { listener ->
+            runCatching {
+                SettingsPreferences.getPrefsPublic(context)
+                    .unregisterOnSharedPreferenceChangeListener(listener)
+            }
+        }
+        profilePrefsListener = null
+        cachedProfile = null
+    }
+
+    /** 键盘隐藏 / 会话结束时立刻补写学习库，不必等空闲间隔。 */
+    fun flushLearning() {
+        runCatching { learningStore.flushForIdle() }
+    }
+
     fun clearLearning() {
         runCatching {
             learningStore.clear()
@@ -147,8 +263,7 @@ class PredictionManager(
      */
     fun recordCommitted(text: String, isPaste: Boolean = false) {
         if (isPaste || text.isEmpty()) return
-        val profile = runCatching { SettingsPreferences.getLearningProfile(context) }
-            .getOrElse { return }
+        val profile = runCatching { learningProfile() }.getOrElse { return }
         // 同一串短时间内的重复上屏只记一次：部分引擎会在一次选词里先 partial 再 full
         // 提交同一段文本（九键拼接、带简繁转换的方案），不去重会把词权重直接翻倍。
         val now = System.currentTimeMillis()
@@ -176,7 +291,7 @@ class PredictionManager(
             emitEmptyAndInvalidate()
             return
         }
-        val profile = runCatching { SettingsPreferences.getLearningProfile(context) }
+        val profile = runCatching { learningProfile() }
             .getOrElse {
                 emitEmptyAndInvalidate()
                 return

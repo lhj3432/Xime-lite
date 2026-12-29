@@ -90,4 +90,46 @@ class WordLearningStoreTest {
         store.recordCommitted("天气不错", LearningProfile.BALANCED)
         assertEquals("不错", store.lastToken)
     }
+
+    /** 生成 n 个互不相同的两字词（汉字码点连续取，避免依赖真实词表）。 */
+    private fun fillWords(store: WordLearningStore, n: Int) {
+        var made = 0
+        var i = 0
+        while (made < n) {
+            val a = (0x4E00 + i % 2000).toChar()
+            val b = (0x4E00 + i / 2000).toChar()
+            store.recordCommitted("$a$b", LearningProfile.BALANCED)
+            made++
+            i++
+        }
+    }
+
+    @Test
+    fun `超过词表上限时淘汰冷词并累计计数`() {
+        val s = WordLearningStore(directory = null)
+        fillWords(s, 5001)
+        assertEquals("先确认确实超限", 5001, s.stats().words)
+
+        s.prune()
+
+        assertEquals("裁剪到 4500 条（尾部 10% 淘汰）", 4500, s.stats().words)
+        assertEquals("淘汰条数要记账", 501, s.stats().trimmed)
+    }
+
+    @Test
+    fun `淘汰计数随快照落盘并能在下次启动读回`() {
+        val dir = java.nio.file.Files.createTempDirectory("xime-learning").toFile()
+        try {
+            val writer = WordLearningStore(directory = dir)
+            fillWords(writer, 5001)
+            writer.saveNow()
+
+            val reader = WordLearningStore(directory = dir)
+            reader.load()
+            assertEquals(4500, reader.stats().words)
+            assertEquals(501, reader.stats().trimmed)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

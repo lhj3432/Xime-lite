@@ -23,12 +23,35 @@ class WordLearningStore(
 
     companion object {
         const val FILE_NAME = "learning.tsv"
-        private const val MAX_WORDS = 15000
-        /** 裁剪后的目标水位：裁剪有滞回，避免一超限就每次落盘都全量排序。 */
-        private const val TRIM_WORDS = 12000
+
+        /**
+         * 词表上限与裁剪水位。
+         *
+         * 5000 条已经远超「一个人常用词」的量级（常用两字词三千上下），再往上存的基本
+         * 是只出现过一两次的冷词，占着内存和文件却几乎不影响候选排序。超过上限时按
+         * 「次数 × 最近使用」淘汰尾部 10%，留 10% 滞回避免每次落盘都全量排序。
+         */
+        private const val MAX_WORDS = 5000
+        private const val TRIM_WORDS = 4500
+
+        /**
+         * 「立即保存」档的合并窗口（毫秒）。
+         *
+         * 字面意义上的「每键写盘」在连打时是每键一次重建 1–2 MB 快照，费电又磨闪存，
+         * 而用户对这档的期待只是「别丢」。800 ms 已足够把一串连打合并成一次写入，
+         * 手感与「立即」无差别。
+         */
+        const val IMMEDIATE_COALESCE_MS = 800L
         private const val MAX_BIGRAMS = 40000
         private const val TRIM_BIGRAMS = 32000
-        private const val SAVE_DEBOUNCE_MS = 2000L
+        /**
+         * 落盘空闲间隔默认值（毫秒）。
+         *
+         * 原来 2 s：连续打字时每 2 s 就把整份学习库（满量 1–2 MB）重写一次，
+         * 打一分钟字能写几十 MB，既费电又磨闪存。改为「停手一段时间再写」，
+         * 另在键盘隐藏 / 会话结束时立即补写一次（见 XimeInputMethodService）。
+         */
+        const val DEFAULT_SAVE_IDLE_MS = 30_000L
 
         /**
          * 当前进程内活跃实例（输入法服务创建的那一个）。
@@ -52,17 +75,20 @@ class WordLearningStore(
             if (!file.exists()) return Stats(0, 0)
             var wordCount = 0
             var bigramCount = 0
+            var trimmedCount = 0
             runCatching {
                 file.bufferedReader().useLines { lines ->
                     lines.forEach { line ->
                         when {
                             line.startsWith("W\t") -> wordCount++
                             line.startsWith("B\t") -> bigramCount++
+                            line.startsWith("T\t") ->
+                                trimmedCount = line.substring(2).toIntOrNull() ?: 0
                         }
                     }
                 }
             }
-            return Stats(wordCount, bigramCount)
+            return Stats(wordCount, bigramCount, trimmedCount)
         }
 
         /**
@@ -97,7 +123,7 @@ class WordLearningStore(
     }
 
     /** 学习库规模快照：词条数与二元搭配条数（设置页展示用）。 */
-    data class Stats(val words: Int, val bigrams: Int)
+    data class Stats(val words: Int, val bigrams: Int, val trimmed: Int = 0)
 
     private class MutableStat(var count: Float, var lastUsedMs: Long)
 
@@ -115,6 +141,14 @@ class WordLearningStore(
     private var dirty = false
 
     /**
+     * 累计淘汰的词条数（超过上限被裁掉的冷词）。
+     *
+     * 只增不减，随快照一起落盘（`T` 行），设置页据此告诉用户「学习库没有无限膨胀，
+     * 但也不是不丢东西」——静默丢弃会让用户以为自己在用的词被无故忘记。
+     */
+    private var trimmedTotal = 0
+
+    /**
      * 落盘代次：清空 / 重置时自增。
      *
      * 落盘是「先拼快照再写临时文件」的非挂起流程，`saveJob.cancel()` 拦不住已经进到
@@ -122,6 +156,19 @@ class WordLearningStore(
      */
     @Volatile
     private var epoch = 0L
+
+    /** 落盘空闲间隔（毫秒），由设置页控制；<=0 表示每次记词后立刻写。 */
+    @Volatile
+    var saveIdleMs: Long = DEFAULT_SAVE_IDLE_MS
+
+    /**
+     * 学习数据版本号：任何一次增删改都自增。
+     *
+     * 候选重排的缓存以它为失效依据——同一编码重复渲染时不必重新打分。
+     */
+    @Volatile
+    override var statVersion: Long = 0L
+        private set
 
     /** 落盘互斥：两次 save 不能同时写同一个 .tmp（否则内容交错、文件损坏）。 */
     private val saveLock = Any()
@@ -202,7 +249,7 @@ class WordLearningStore(
     fun stats(): Stats = synchronized(lock) {
         var pairs = 0
         bigrams.values.forEach { pairs += it.size }
-        Stats(words.size, pairs)
+        Stats(words.size, pairs, trimmedTotal)
     }
 
     /** 清空全部学习数据（备份恢复 / 用户主动清除时用）。 */
@@ -210,6 +257,7 @@ class WordLearningStore(
         synchronized(lock) {
             words.clear()
             bigrams.clear()
+            trimmedTotal = 0
             lastToken = ""
             epoch++
             dirty = true
@@ -282,33 +330,49 @@ class WordLearningStore(
             return
         }
         runCatching {
-            file.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    if (line.isEmpty()) return@forEach
-                    val parts = line.split('\t')
-                    when {
-                        parts.size == 4 && parts[0] == "W" -> {
-                            val count = parts[2].toFloatOrNull() ?: return@forEach
-                            val lastUsed = parts[3].toLongOrNull() ?: 0L
-                            synchronized(lock) {
-                                // 加载期间可能已经有新的上屏写进内存：保留两者中更大的计数，
-                                // 不要让磁盘旧快照把刚记下来的调用覆盖掉。
-                                val existing = words[parts[1]]
-                                if (existing == null) {
-                                    words[parts[1]] = MutableStat(count, lastUsed)
-                                } else {
-                                    existing.count = maxOf(existing.count, count)
-                                    existing.lastUsedMs = maxOf(existing.lastUsedMs, lastUsed)
-                                }
+            file.bufferedReader().use { reader ->
+                // 逐行按下标切字段，不用 split：满量 5.5 万行时 split 会产生十几万次
+                // 临时列表与字符串分配，是首屏加载的主要 GC 压力来源。
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) continue
+                    val t1 = line.indexOf('\t')
+                    if (t1 < 0) continue
+                    // 计数行只有两段（T\t<累计淘汰数>），必须在读后续字段前先分流
+                    if (line[0] == 'T' && t1 == 1) {
+                        val total = line.substring(2).toIntOrNull()
+                        if (total != null) {
+                            synchronized(lock) { trimmedTotal = maxOf(trimmedTotal, total) }
+                        }
+                        continue
+                    }
+                    val t2 = line.indexOf('\t', t1 + 1)
+                    if (t2 < 0) continue
+                    val t3 = line.indexOf('\t', t2 + 1)
+                    val kind = line.substring(0, t1)
+                    val first = line.substring(t1 + 1, t2)
+                    if (t3 < 0) continue
+                    val second = line.substring(t2 + 1, t3)
+                    val fourth = line.substring(t3 + 1)
+                    if (kind == "W") {
+                        val count = second.toFloatOrNull() ?: continue
+                        val lastUsed = fourth.toLongOrNull() ?: 0L
+                        synchronized(lock) {
+                            // 加载期间可能已经有新的上屏写进内存：保留两者中更大的计数，
+                            // 不要让磁盘旧快照把刚记下来的调用覆盖掉。
+                            val existing = words[first]
+                            if (existing == null) {
+                                words[first] = MutableStat(count, lastUsed)
+                            } else {
+                                existing.count = maxOf(existing.count, count)
+                                existing.lastUsedMs = maxOf(existing.lastUsedMs, lastUsed)
                             }
                         }
-
-                        parts.size == 4 && parts[0] == "B" -> {
-                            val count = parts[3].toIntOrNull() ?: return@forEach
-                            synchronized(lock) {
-                                val next = bigrams.getOrPut(parts[1]) { HashMap() }
-                                next[parts[2]] = maxOf(next[parts[2]] ?: 0, count)
-                            }
+                    } else if (kind == "B") {
+                        val count = fourth.toIntOrNull() ?: continue
+                        synchronized(lock) {
+                            val next = bigrams.getOrPut(first) { HashMap() }
+                            next[second] = maxOf(next[second] ?: 0, count)
                         }
                     }
                 }
@@ -319,12 +383,29 @@ class WordLearningStore(
 
     private fun scheduleSave(immediate: Boolean = false) {
         val s = scope ?: return
+        statVersion++
         val myEpoch = epoch
+        val idle = saveIdleMs
+        // 「立即」档（<=0）也不是真每键写：给一个 800 ms 合并窗口，连打时只写最后一次
+        val delayMs = when {
+            immediate -> 0L
+            idle > 0 -> idle
+            else -> IMMEDIATE_COALESCE_MS
+        }
         saveJob?.cancel()
         saveJob = s.launch(Dispatchers.IO) {
-            if (!immediate) delay(SAVE_DEBOUNCE_MS)
+            if (delayMs > 0) delay(delayMs)
             saveNow(myEpoch)
         }
+    }
+
+    /** 立刻落盘（键盘隐藏 / 会话结束 / 进程退后台时调用，避免等空闲间隔）。 */
+    fun flushForIdle() {
+        if (!dirty) return
+        val s = scope ?: return
+        val myEpoch = epoch
+        saveJob?.cancel()
+        saveJob = s.launch(Dispatchers.IO) { saveNow(myEpoch) }
     }
 
     /** 落盘：裁剪 → 写临时文件 → rename（原子替换）。 */
@@ -357,6 +438,9 @@ class WordLearningStore(
                             .append(count).append('\n')
                     }
                 }
+                if (trimmedTotal > 0) {
+                    append("T\t").append(trimmedTotal).append('\n')
+                }
             }
         }
         // 同一时刻只允许一个写手：tmp 是固定文件名，并发写会让两条快照交错落盘。
@@ -381,13 +465,27 @@ class WordLearningStore(
         }
     }
 
-    /** 裁剪：按权重保留头部，控制文件规模。 */
-    private fun prune() {
+    /** 冷热分：次数 × 新近度（30 天半衰，30 天未用的词按半次计）。 */
+    private fun pruneScore(stat: MutableStat, now: Long): Float {
+        val ageDays = ((now - stat.lastUsedMs).coerceAtLeast(0L)) / 86_400_000f
+        return stat.count / (1f + ageDays / 30f)
+    }
+
+    /**
+     * 裁剪：按「次数 × 最近使用」保留头部，控制文件规模。
+     *
+     * 只按次数排序会误伤「老用户突然换行业」这类场景：新领域的词刚学两天，次数还没
+     * 攒起来就被老领域的低频词挤掉。这里乘一个 30 天半衰期的新近度权重，让近期用过
+     * 的词先留下；被淘汰的条数累计到 [trimmedTotal]，供设置页展示。
+     */
+    internal fun prune() {
         if (words.size > MAX_WORDS) {
+            val now = System.currentTimeMillis()
             val keep = words.entries
-                .sortedByDescending { it.value.count }
+                .sortedByDescending { pruneScore(it.value, now) }
                 .take(TRIM_WORDS)
                 .associate { it.key to it.value }
+            trimmedTotal += words.size - keep.size
             words.clear()
             words.putAll(keep)
         }

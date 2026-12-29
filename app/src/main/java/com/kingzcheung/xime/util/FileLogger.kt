@@ -30,6 +30,35 @@ object FileLogger {
     @Volatile
     private var verboseLoggingEnabled = true
     
+    /**
+     * 重复日志去重表：同一 tag+级别+首行内容 在 [DUPLICATE_WINDOW_MS] 内只落一次。
+     *
+     * 循环错误（如每次刷新都抛同一个异常）在 Release 里会把日志文件刷成几十 MB，
+     * 既费 IO 又冲掉真正有用的记录；日志查看器的用途是排障，不是流水账。
+     */
+    private val recentLogKeys = object : java.util.LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > 128
+    }
+    private val dedupeLock = Any()
+
+    /** 同一错误在 60 秒内重复出现时丢弃，落盘只保留第一条。 */
+    private const val DUPLICATE_WINDOW_MS = 60_000L
+
+    private fun shouldDropDuplicate(level: String, tag: String, message: String): Boolean {
+        // 只对 W/E 做去重：v/d/i 在 Debug 下是排障主线，缺行会误导
+        if (level != "W" && level != "E") return false
+        val head = message.substringBefore('\n')
+        val key = "$level|$tag|$head"
+        val now = System.currentTimeMillis()
+        synchronized(dedupeLock) {
+            val last = recentLogKeys[key]
+            if (last != null && now - last < DUPLICATE_WINDOW_MS) return true
+            recentLogKeys[key] = now
+            return false
+        }
+    }
+
     private val logQueue = LinkedBlockingQueue<String>(QUEUE_CAPACITY)
     @Volatile
     private var writer: BufferedWriter? = null
@@ -163,6 +192,7 @@ object FileLogger {
     
     private fun writeToFile(level: String, tag: String, message: String) {
         if (!isInitialized) return
+        if (shouldDropDuplicate(level, tag, message)) return
         try {
             val timestamp = dateFormat.format(Date())
             val logLine = "$timestamp [$level] $tag: $message\n"

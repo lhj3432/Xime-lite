@@ -13,6 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 候选重排缓存容量：够覆盖「同一编码的多次渲染 / 翻页回退」，又不至于占内存。 */
+private const val RANK_CACHE_CAPACITY = 32
+
 /** 重排结果：显示文本/注释与每项的引擎候选下标（点选走引擎，所以映射必须跟着一起换）。 */
 private data class RankedCandidates(
     val texts: List<String>,
@@ -28,6 +31,18 @@ private data class RankedCandidates(
  * 方案名称/开关刷新与切换、T9 切离提交等逻辑。共享状态通过 service 引用访问。
  */
 internal class ImeSessionController(private val service: XimeInputMethodService) {
+
+    /**
+     * 候选重排缓存：同一编码在同一套学习数据下重复渲染时直接复用上次顺序。
+     *
+     * 每键对整页候选逐个打分（每次都加锁查表），而重组、翻页回退会拿同样的输入
+     * 反复走这条路。以「编码 + 上文词 + 档位 + 学习版本 + 九键标记」为 key，
+     * 学习数据一变（[LearningLookup.statVersion] 自增）就自然失效。
+     */
+    private val rankCache = object : LinkedHashMap<String, List<Int>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Int>>?): Boolean =
+            size > RANK_CACHE_CAPACITY
+    }
 
     /**
      * 候选实时重排（仅非 T9、中文模式、且学习词表已就绪）。
@@ -48,19 +63,23 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         // 学习链路整体兜底：任何异常都退回引擎原始顺序，绝不把异常抛进上屏/刷新流程
         val order = runCatching {
             if (!service.predictionManager.isLearningReady) return@runCatching null
-            val profile = SettingsPreferences.getLearningProfile(service)
+            val profile = service.predictionManager.currentProfile()
             val lookup = service.predictionManager.learningLookup
             // 九键：正在组合的 partial 段还没上屏，但用户眼里的"上文"就是它，
             // 续接候选要接着它排；没有 partial 时退回全局上一词。
-            val prev = if (composingTail.isNotEmpty() && lookup != null) {
+            val prev = if (composingTail.isNotEmpty()) {
                 ChineseTokenizer
                     .trailingToken(composingTail, isKnown = lookup::isKnownWord)
                     ?.takeIf { it.isNotEmpty() }
                     ?: lookup.lastToken
             } else {
-                lookup?.lastToken ?: ""
+                lookup.lastToken
             }
-            CandidateRanker.rankOrder(
+            val key = rankCacheKey(profile.id, isT9, lookup.statVersion, prev, texts, comments)
+            if (key != null) {
+                synchronized(rankCache) { rankCache[key] }?.let { return@runCatching it }
+            }
+            val result = CandidateRanker.rankOrder(
                 candidates = texts,
                 lookup = lookup,
                 profile = profile,
@@ -69,6 +88,8 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 // 让学习信号只调整 1..N 位，避免"显示第一、上屏第二"。
                 pinFirst = isT9,
             )
+            if (key != null) synchronized(rankCache) { rankCache[key] = result }
+            result
         }.getOrNull() ?: return identity
         if (order == texts.indices.toList()) return identity
         return RankedCandidates(
@@ -77,6 +98,24 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             engineIndices = order,
             reordered = true,
         )
+    }
+
+    /** 缓存 key；学习数据不支持版本号（返回 0）时不做缓存，避免读到过期顺序。 */
+    private fun rankCacheKey(
+        profileId: String,
+        isT9: Boolean,
+        version: Long,
+        prev: String,
+        texts: List<String>,
+        comments: List<String>,
+    ): String? {
+        if (version == 0L) return null
+        return buildString(64 + texts.size * 8) {
+            append(profileId).append('|').append(if (isT9) "t9" else "full")
+            append('|').append(version).append('|').append(prev)
+            texts.forEach { append('|').append(it) }
+            comments.forEach { append('|').append(it) }
+        }
     }
 
     internal fun applyComposition(

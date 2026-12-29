@@ -78,7 +78,7 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         )
     }
     val learningDir = remember { File(context.filesDir, "learning") }
-    // 统计必须在 IO 线程算：满量学习库是 1.5 万词条 + 4 万搭配（约 2 MB / 5.5 万行），
+    // 统计必须在 IO 线程算：满量学习库是 5000 词条 + 4 万搭配，
     // 在组合期同步扫文件会卡住首帧。null 表示「还没算出来」。
     var stats by remember { mutableStateOf<WordLearningStore.Stats?>(null) }
     var statsToken by remember { mutableIntStateOf(0) }
@@ -97,6 +97,17 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var showClearConfirm by remember { mutableStateOf(false) }
+    // 省电模式下实际写入间隔会被抬到 60 s，这里给一句提示，免得用户以为设置没生效
+    val powerSaveActive = remember {
+        runCatching {
+            (context.getSystemService(android.content.Context.POWER_SERVICE)
+                as? android.os.PowerManager)?.isPowerSaveMode == true
+        }.getOrDefault(false)
+    }
+    var saveIdleSec by remember {
+        mutableIntStateOf(runCatching { SettingsPreferences.getLearningSaveIdleSec(context) }
+            .getOrDefault(SettingsPreferences.DEFAULT_LEARNING_SAVE_IDLE_SEC))
+    }
     val statsSnapshot = stats ?: WordLearningStore.Stats(0, 0)
 
     Scaffold(
@@ -178,6 +189,36 @@ fun LearningSettingsContent(onBack: () -> Unit) {
             }
 
             item {
+                SettingsSection(title = tr(R.string.s_baocunshiji), content = {
+                    SAVE_IDLE_OPTIONS.forEachIndexed { index, option ->
+                        LearningProfileOptionRow(
+                            title = saveIdleTitle(option),
+                            subtitle = saveIdleSubtitle(option),
+                            selected = option == saveIdleSec,
+                            onClick = {
+                                saveIdleSec = option
+                                runCatching {
+                                    SettingsPreferences.setLearningSaveIdleSec(context, option)
+                                }
+                            }
+                        )
+                        if (index != SAVE_IDLE_OPTIONS.lastIndex) {
+                            SettingsRowDivider()
+                        }
+                    }
+                    if (powerSaveActive) {
+                        SettingsRowDivider()
+                        Text(
+                            text = tr(R.string.s_shengdianmoshi_tishi),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                        )
+                    }
+                })
+            }
+
+            item {
                 SettingsSection(title = tr(R.string.s_xuexishuju), content = {
                     // 换设备或想回到默认排序时用：清掉词频与搭配，键盘在跑也一并清内存
                     Row(
@@ -206,6 +247,16 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (statsSnapshot.trimmed > 0) {
+                                Text(
+                                    text = tr(
+                                        R.string.s_yitaotai_tongji,
+                                        statsSnapshot.trimmed
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 })
@@ -320,4 +371,19 @@ private fun LearningSwitchRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+/** 「保存时机」可选项（秒）。0 = 立即保存。 */
+private val SAVE_IDLE_OPTIONS = listOf(0, 30, 60)
+
+private fun saveIdleTitle(seconds: Int): String = when (seconds) {
+    0 -> tr(R.string.s_baocun_liji)
+    60 -> tr(R.string.s_baocun_60miao)
+    else -> tr(R.string.s_baocun_30miao)
+}
+
+private fun saveIdleSubtitle(seconds: Int): String = when (seconds) {
+    0 -> tr(R.string.s_baocun_liji_shuoming)
+    60 -> tr(R.string.s_baocun_60miao_shuoming)
+    else -> tr(R.string.s_baocun_30miao_shuoming)
 }

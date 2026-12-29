@@ -34,6 +34,10 @@ object SettingsPreferences {
     private const val KEY_ASSOCIATION_SINGLE_MODE = "association_single_mode"
     /** 自动记词强度档位（conservative/balanced/aggressive），默认均衡。 */
     private const val KEY_LEARNING_PROFILE = "learning_profile"
+    private const val KEY_LEARNING_SAVE_IDLE_SEC = "learning_save_idle_sec"
+
+    /** 学习库落盘默认空闲间隔（秒），与 [com.kingzcheung.xime.learning.WordLearningStore.DEFAULT_SAVE_IDLE_MS] 对齐。 */
+    const val DEFAULT_LEARNING_SAVE_IDLE_SEC = 30
     
     /** 默认主题 ID，可从 xime.yaml 的 style.color_scheme 初始化。 */
     @JvmStatic
@@ -423,6 +427,20 @@ object SettingsPreferences {
         com.kingzcheung.xime.learning.LearningProfile.fromId(
             getPrefs(context).getString(KEY_LEARNING_PROFILE, null)
         )
+
+    /**
+     * 学习库落盘空闲间隔（秒）。
+     *
+     * 0 = 每次记词后立刻写（掉电就丢一点也认）；默认 30 秒；越大越省电，
+     * 代价是崩溃/强杀时最多丢这段间隔内的学习。
+     */
+    fun getLearningSaveIdleSec(context: Context): Int =
+        getPrefs(context).getInt(KEY_LEARNING_SAVE_IDLE_SEC, DEFAULT_LEARNING_SAVE_IDLE_SEC)
+            .coerceIn(0, 300)
+
+    fun setLearningSaveIdleSec(context: Context, seconds: Int) {
+        getPrefs(context).edit().putInt(KEY_LEARNING_SAVE_IDLE_SEC, seconds.coerceIn(0, 300)).apply()
+    }
 
     fun setLearningProfile(
         context: Context,

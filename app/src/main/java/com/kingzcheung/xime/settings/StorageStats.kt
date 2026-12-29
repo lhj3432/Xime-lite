@@ -9,6 +9,7 @@ import com.kingzcheung.xime.scheme.SchemeFiles
 import com.kingzcheung.xime.clipboard.ClipboardManager
 import com.kingzcheung.xime.data.db.XimeDatabase
 import com.kingzcheung.xime.dictionary.ImportedDictManager
+import com.kingzcheung.xime.learning.WordLearningStore
 import com.kingzcheung.xime.util.FileLogger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -24,13 +25,16 @@ import java.util.Locale
  * - schema_cache 只有「无实际作用」的编译产物：已停用方案/词库的产物、方案卸载后的
  *                孤儿产物，加上 rime/logs；已启用方案、内置词库、用户词库、快捷短语的
  *                编译结果保留，不计入也不清理
- * - clipboard    剪贴板条目内容（文本按 LENGTH(text) 累加）+ filesDir/clipboard_images 图片文件；
+ * - clipboard    剪贴板条目内容（文本按 UTF-8 字节累加）+ filesDir/clipboard_images 图片文件；
  *                数据库文件本身（xime.db*，与导入词库元数据、快捷发送同库同表）不算在这里，
  *                而是并进 other，否则空历史也会显示非 0、增删快捷短语还会让数字乱跳；
  *                清除走 ClipboardManager 的剪贴板历史清空（保留快捷发送），
  *                并回收图片文件与数据库无引用的残留
  * - models       filesDir/models 已下载模型；清除后需重新下载
- * - schemas      rime 其余数据（方案/用户词库/自定义配置），只统计不清除
+ * - schemas      rime 其余数据（方案/用户词库/自定义配置）+ market/builtin 里的内置快照，
+ *                只统计不清除
+ * - learning     filesDir/learning 本地学习库（词频 + 搭配），可单独清理；
+ *                **不进一键清理**：它是长期积累出来的打字习惯，不该被「顺手清一下」带走
  *
  * 精简版已删除插件运行时与插件管理页，因此不再有「插件」类目；模型与方案安装包
  * 只在确实存在文件时列出，避免一屏「0 B」的无效行。
@@ -40,6 +44,7 @@ object StorageStats {
 
     const val ID_CACHE = "cache"
     const val ID_LOGS = "logs"
+    const val ID_LEARNING = "learning"
     const val ID_SCHEMA_CACHE = "schema_cache"
     const val ID_CLIPBOARD = "clipboard"
     const val ID_MODELS = "models"
@@ -55,6 +60,12 @@ object StorageStats {
         val sizeBytes: Long,
         /** 提供就地"清理"按钮 */
         val clearable: Boolean,
+        /**
+         * 是否参与「一键清理」。
+         *
+         * 与 [clearable] 分开：学习记录可以单项清，但一键清理不应带走（见类目说明）。
+         */
+        val clearAllEligible: Boolean = clearable,
     )
 
     // ── 路径 ──
@@ -64,6 +75,7 @@ object StorageStats {
     fun rimeBuildDir(context: Context): File = File(context.filesDir, "rime/build")
     fun rimeLogsDir(context: Context): File = File(context.filesDir, "rime/logs")
     fun logsDir(context: Context): File = File(context.filesDir, "logs")
+    fun learningDir(context: Context): File = File(context.filesDir, "learning")
 
     /** 方案市场下载包目录（与 rime/ 同级；builtin 子目录为内置方案包，不可清除）。 */
     fun marketDir(context: Context): File = File(context.filesDir, "market")
@@ -88,6 +100,21 @@ object StorageStats {
         if (dir == null || !dir.exists()) return 0
         if (dir.isFile) return dir.length()
         return dir.listFiles()?.sumOf { directorySize(it) } ?: 0L
+    }
+
+    /** `market/` 的拆分：可清理的下载包 vs 内置快照（builtin 不参与清理）。 */
+    internal data class MarketBreakdown(val clearableBytes: Long, val builtinBytes: Long)
+
+    /**
+     * 拆分 `market/`：内置快照（`builtin`）单独拎出来。
+     *
+     * `clearMarketPackages` 会跳过 builtin，所以它不能算进「已下载方案包」的
+     * 可清理字节，否则数字永远清不干净；这部分归到「方案与词库」。
+     */
+    internal fun marketBreakdown(marketRoot: File, builtinId: String): MarketBreakdown {
+        val builtinBytes = directorySize(File(marketRoot, builtinId))
+        val clearable = (directorySize(marketRoot) - builtinBytes).coerceAtLeast(0L)
+        return MarketBreakdown(clearable, builtinBytes)
     }
 
     /**
@@ -116,7 +143,10 @@ object StorageStats {
     }
 
     /**
-     * 剪贴板历史的内容字节：文本条目按 `LENGTH(text)` 累加 + `files/clipboard_images` 图片文件。
+     * 剪贴板历史的内容字节：文本条目按 UTF-8 字节累加 + `files/clipboard_images` 图片文件。
+     *
+     * 必须按字节而不是 `LENGTH(text)`（字符数）：中文一字在 UTF-16 里算 2、在 UTF-8 占 3 字节，
+     * 用字符数会让中文剪贴板统计偏小近一半。
      *
      * 早先是把整个 `xime.db`（含 -wal/-shm）算给剪贴板，于是出现三个错：
      * 空历史时数值不为 0（库结构页 + 导入词库/联想等其它表的基线）；
@@ -144,16 +174,26 @@ object StorageStats {
             .sumOf { directorySize(it) }
         val rimeLogsSize = directorySize(rimeLogsDir(context))
         val buildSize = buildClearable + rimeLogsSize
-        val marketSize = filesBuckets["market"] ?: 0L
+        // market/ 里除了用户下载的方案包，还可能留着旧模型的 builtin/ 快照：
+        // 它是内置方案的一部分，清「已下载方案包」时刻意跳过，因此不能算进可清理，
+        // 否则显示可清理却永远清不干净。这部分归到「方案与词库」。
+        val market = marketBreakdown(marketDir(context), SchemeFiles.BUILTIN_PACKAGE_ID)
+        val marketTotal = filesBuckets["market"] ?: 0L
+        val marketBuiltinSize = market.builtinBytes
+        val marketSize = market.clearableBytes
         val clipboardImagesSize = filesBuckets["clipboard_images"] ?: 0L
+        val learningSize = filesBuckets["learning"] ?: 0L
         val clipboardSize = clipboardContentBytes(context, clipboardImagesSize)
         val logsSize = filesBuckets["logs"] ?: 0L
-        val cacheSize = directorySize(context.cacheDir)
+        // 缓存统计同样扣掉安装暂存：它清不掉，算进「可清理」就是虚假数字
+        val installHoldSize = directorySize(SchemeFiles.installHoldDir(context))
+        val cacheSize = (directorySize(context.cacheDir) - installHoldSize).coerceAtLeast(0L)
         // 数据库文件（xime.db + -wal/-shm）不再算给剪贴板，但仍占磁盘：
         // 归到「其他数据」，让总占用与实际占用对得上
         val databaseSize = databaseFiles(context).sumOf { it.length() }
 
-        val accounted = modelsSize + rimeSize + marketSize + clipboardImagesSize + logsSize
+        val accounted =
+            modelsSize + rimeSize + marketTotal + clipboardImagesSize + logsSize + learningSize
         val otherSize = (filesBuckets.values.sum() - accounted + databaseSize).coerceAtLeast(0L)
 
         val categories = mutableListOf<Category>()
@@ -179,8 +219,8 @@ object StorageStats {
             title = tr(R.string.s_fanganyuciku),
             description = tr(R.string.s_yianzhuangfangan_yonghucikuyuz_4ff01),
             // rime 全量减去「可清理的编译缓存/日志」，剩下的就是方案、词库、快捷短语
-            // 以及它们正在使用的编译产物
-            sizeBytes = (rimeSize - buildSize).coerceAtLeast(0L),
+            // 以及它们正在使用的编译产物；market/builtin 的内置快照也算方案资源
+            sizeBytes = (rimeSize - buildSize + marketBuiltinSize).coerceAtLeast(0L),
             clearable = false,
         )
         // 已安装方案不依赖这份安装包，清掉只为回收空间
@@ -200,6 +240,18 @@ object StorageStats {
             sizeBytes = clipboardSize,
             clearable = true,
         )
+        // 学习库只有用过一段时间才非 0，0 时不占一行（与模型/方案包一致）
+        if (learningSize > 0) {
+            categories += Category(
+                id = ID_LEARNING,
+                title = tr(R.string.s_bendixuexijilu),
+                description = tr(R.string.s_zidongjiciyupeiduishunxuji_lu_7a1c3),
+                sizeBytes = learningSize,
+                clearable = true,
+                // 单项可清，但不参与一键清理
+                clearAllEligible = false,
+            )
+        }
         categories += Category(
             id = ID_LOGS,
             title = tr(R.string.s_rizhi),
@@ -227,13 +279,13 @@ object StorageStats {
     fun totalSize(categories: List<Category>): Long = categories.sumOf { it.sizeBytes }
 
     /**
-     * 实际可清理的合计字节：只累加 [Category.clearable] 的类目。
+     * 「一键清理」能释放的合计字节：只累加 [Category.clearAllEligible] 的类目。
      *
-     * 页面上「可清理占用」用这个值——用户真正能释放的就是这些；方案与词库、
-     * 其他数据（含数据库文件）不可清理，不计入。
+     * 学习记录虽然可单项清理，但不计入：页面上的这个数字对应一键清理的预期收益，
+     * 把学习记录算进来会变成「说能清 20 MB，实际只放了 6 MB」。
      */
     fun clearableSize(categories: List<Category>): Long =
-        categories.sumOf { if (it.clearable) it.sizeBytes else 0L }
+        categories.sumOf { if (it.clearAllEligible) it.sizeBytes else 0L }
 
     // ── 清除 ──
 
@@ -254,8 +306,14 @@ object StorageStats {
                 manager.compactDatabaseAfterClear()
                 true
             }
+            ID_LEARNING -> clearLearning(context)
             ID_LOGS -> clearLogs(context)
-            ID_CACHE -> deleteContents(context.cacheDir)
+            // 缓存目录里还挂着方案安装的临时暂存处（cache/install-hold，正在装方案时
+            // 保存着用户 overlay，删了会丢用户数据），清理时跳过它
+            ID_CACHE -> deleteContents(
+                dir = context.cacheDir,
+                skip = setOf(SchemeFiles.installHoldDir(context).name),
+            )
             ID_MARKET_PACKAGES -> clearMarketPackages(context)
             else -> false
         }
@@ -274,6 +332,17 @@ object StorageStats {
         }
         return ok
     }
+
+    /**
+     * 清空本地学习库（词频 + 搭配）。
+     *
+     * 走 [WordLearningStore.clearAll]：它会同时清内存实例与磁盘文件，并作废在途落盘，
+     * 避免这里删完文件、那边的写盘把旧数据又写回来。
+     */
+    private fun clearLearning(context: Context): Boolean = runCatching {
+        WordLearningStore.clearAll(learningDir(context))
+        true
+    }.getOrDefault(false)
 
     private fun clearModels(context: Context): Boolean {
         var ok = true
@@ -361,10 +430,11 @@ object StorageStats {
     }
 
     /** 清空目录内容（保留目录本身），返回是否全部成功。 */
-    private fun deleteContents(dir: File): Boolean {
+    private fun deleteContents(dir: File, skip: Set<String> = emptySet()): Boolean {
         if (!dir.exists()) return true
         var ok = true
         dir.listFiles()?.forEach { f ->
+            if (f.name in skip) return@forEach
             if (!f.deleteRecursively()) ok = false
         }
         return ok

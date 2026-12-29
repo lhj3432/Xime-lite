@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kingzcheung.xime.settings.StorageStats
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,8 +43,17 @@ class StorageSpaceViewModel(application: Application) : AndroidViewModel(applica
         refresh()
     }
 
+    private var refreshJob: Job? = null
+
+    /**
+     * 重新统计。
+     *
+     * 前一次扫描未完成时先取消：ON_RESUME 与清理后的刷新可能前后脚触发，
+     * 两次并发扫描各自耗时不同，先发的结果可能后到，把新数字盖成旧数字。
+     */
     fun refresh() {
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _categories.value = withContext(Dispatchers.IO) {
                 StorageStats.collectCategories(getApplication())
             }
@@ -80,7 +90,8 @@ class StorageSpaceViewModel(application: Application) : AndroidViewModel(applica
     fun clearAll() {
         if (_cleaningId.value != null) return
         val snapshot = _categories.value ?: return
-        val targets = snapshot.filter { it.clearable && it.sizeBytes > 0 }
+        // 只清「参与一键清理」的类目：学习记录可单项清，但不该被顺手带走
+        val targets = snapshot.filter { it.clearAllEligible && it.sizeBytes > 0 }
         if (targets.isEmpty()) {
             _message.value = tr(R.string.s_zanwukeqinglineirong)
             return
@@ -88,17 +99,19 @@ class StorageSpaceViewModel(application: Application) : AndroidViewModel(applica
         viewModelScope.launch {
             _cleaningId.value = CLEAR_ALL_ID
             val app = getApplication<Application>()
-            val before = StorageStats.clearableSize(snapshot)
             val result = withContext(Dispatchers.IO) {
+                // 进页面的扫描可能已经过去几分钟（期间用户在别处导入了词库等），
+                // 释放量要以「清理前这一刻」为基准，否则差值会偏大
+                val before = StorageStats.clearableSize(StorageStats.collectCategories(app))
                 var ok = 0
                 targets.forEach { category ->
                     runCatching { StorageStats.clearCategory(app, category.id) }
                         .getOrDefault(false)
                         .let { if (it) ok++ }
                 }
-                ok to StorageStats.collectCategories(app)
+                Triple(ok, before, StorageStats.collectCategories(app))
             }
-            val (okCount, after) = result
+            val (okCount, before, after) = result
             _categories.value = after
             _cleaningId.value = null
             val released = (before - StorageStats.clearableSize(after)).coerceAtLeast(0L)

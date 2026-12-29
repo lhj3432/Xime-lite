@@ -650,6 +650,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
         
         val initJob = serviceScope.launch(Dispatchers.IO) {
             try {
+                // 首次部署会连续编译词库（十几秒到数分钟的高 CPU）。把本线程降到后台
+                // 优先级：仍按需推进，但不与前台 UI/按键渲染抢调度，发热与掉电尖峰更平缓。
+                runCatching {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                }
                 notifyDeploymentStatus(true, tr(R.string.s_zhengzaichushihua))
                 
                 val (userDataDir, sharedDataDir) = RimeConfigHelper.initializeRimeDataAsync(this@XimeInputMethodService)
@@ -2190,10 +2195,14 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
     
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        // 会话结束：把攒下的学习记录立刻落盘（平时靠空闲间隔，不在这里写就会等到下次）
+        predictionManager.flushLearning()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        // 键盘收起：这段时间不会再打字，把学习库补写掉，避免等空闲间隔期间被强杀丢数据
+        predictionManager.flushLearning()
         clearInputState()
         recentClipboardItemsState.value = emptyList()
         // 键盘隐藏时重置快捷发送表单临时态：表单开启状态下直接隐藏键盘（未走 onClose）
@@ -2327,6 +2336,11 @@ class XimeInputMethodService : InputMethodService(), LifecycleOwner, SavedStateR
 
     override fun onDestroy() {
         super.onDestroy()
+        // 服务销毁前补写学习库：常态靠空闲间隔，这里兜住「刚打完就被系统回收」的情况
+        runCatching {
+            predictionManager.flushLearning()
+            predictionManager.release()
+        }
         blurEnabledListener?.let { listener ->
             runCatching {
                 getSystemService(android.view.WindowManager::class.java)

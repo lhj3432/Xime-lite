@@ -5,6 +5,7 @@ import com.kingzcheung.xime.R
 import com.kingzcheung.xime.i18n.tr
 
 import android.text.format.Formatter
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.twotone.Description
 import androidx.compose.material.icons.twotone.Folder
 import androidx.compose.material.icons.twotone.Memory
 import androidx.compose.material.icons.twotone.Schedule
+import androidx.compose.material.icons.twotone.School
 import androidx.compose.material.icons.twotone.Storage
 import androidx.compose.material.icons.twotone.Widgets
 import androidx.compose.material3.AlertDialog
@@ -34,7 +36,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -97,7 +98,7 @@ fun StorageSpaceScreen(
 
     LaunchedEffect(message) {
         if (message != null) {
-            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             viewModel.consumeMessage()
         }
     }
@@ -258,11 +259,7 @@ fun StorageSpaceScreen(
                     ) {
                         Column {
                             if (index > 0) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 52.dp),
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                )
+                                SettingsRowDivider(startPadding = 52.dp)
                             }
                             Row(
                                 modifier = Modifier
@@ -327,6 +324,7 @@ private fun categoryIcon(id: String): ImageVector = when (id) {
     StorageStats.ID_SCHEMAS -> Icons.TwoTone.Description
     StorageStats.ID_MARKET_PACKAGES -> Icons.TwoTone.Archive
     StorageStats.ID_CLIPBOARD -> Icons.TwoTone.Widgets
+    StorageStats.ID_LEARNING -> Icons.TwoTone.School
     StorageStats.ID_LOGS -> Icons.TwoTone.Schedule
     StorageStats.ID_CACHE -> Icons.TwoTone.Folder
     else -> Icons.TwoTone.DataObject
@@ -344,6 +342,7 @@ private fun clearConfirmText(id: String): String = when (id) {
     StorageStats.ID_MARKET_PACKAGES ->
         tr(R.string.s_jiangshanchufanganshichangzhon_72ec1)
     StorageStats.ID_CLIPBOARD -> clipboardClearConfirmText()
+    StorageStats.ID_LEARNING -> tr(R.string.s_jiangqingchubendixuexijilu)
     StorageStats.ID_LOGS ->
         tr(R.string.s_jiangshanchulishiyunxingrizhi_83024)
     StorageStats.ID_CACHE ->

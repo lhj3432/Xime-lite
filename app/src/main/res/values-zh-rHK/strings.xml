@@ -103,6 +103,9 @@
     <string name="s_yunxingrizhiwenjian_baoliudang_cea09">運行日誌檔案（保留當日日誌）</string>
     <string name="s_huancun">快取</string>
     <string name="s_tupianyulinshiwenjianhuancun_k_c74ad">圖片與臨時檔案快取，可安全清理</string>
+    <string name="s_bendixuexijilu">本地學習記錄</string>
+    <string name="s_zidongjiciyupeiduishunxuji_lu_7a1c3">自動記詞的詞頻與詞語搭配，越用越貼合個人習慣；清除後候選排序回到預設</string>
+    <string name="s_jiangqingchubendixuexijilu">將清空本地學習記錄（詞頻與詞語搭配），候選排序會回到預設，且不可復原。確認清理？</string>
     <string name="s_qitashuju">其他數據</string>
     <string name="s_yonghupeizhisuoyin_lianxiangci_d85b5">用户配置、索引、数据库文件等，不可清理</string>
     <string name="s_shurufayinqingshangweichushihu_e6f01">輸入法引擎尚未初始化，請先在任意輸入框喚起鍵盤一次</string>
@@ -512,7 +515,7 @@
     <string name="s_yijianqingli_queren">将清理失效的编译缓存、图片与临时缓存、运行日志、剪贴板历史、已下载方案包与遗留模型文件。已启用方案、词库、快捷短语与个人配置不受影响。</string>
     <string name="s_yijianqingli_wancheng">已清理 %1$d 项，释放 %2$s</string>
     <string name="s_zanwukeqinglineirong">暂无可清理内容</string>
-    <string name="s_gongzhanyong">共占用 %1$s</string>
+    <string name="s_gongzhanyong">本地資料共占 %1$s</string>
     <string name="s_shujumuluzhanyong">數據目錄佔用</string>
     <string name="s_zhengzaisaomiao">正在掃描…</string>
     <string name="s_jintongjiyingyongshujumulu_buh_06782">僅統計應用程式資料目錄，不含應用程式本體</string>
@@ -633,4 +636,13 @@
     <!-- 剪貼簿同步傳輸方式 -->
 
 
+    <string name="s_baocunshiji">保存時機</string>
+    <string name="s_baocun_liji">立即保存</string>
+    <string name="s_baocun_liji_shuoming">每次上屏後立即寫入，連打自動合併為一次，最不容易丟但最耗電</string>
+    <string name="s_baocun_30miao">30 秒（推薦）</string>
+    <string name="s_baocun_30miao_shuoming">停手 30 秒後寫一次，鍵盤收起時也會補寫</string>
+    <string name="s_baocun_60miao">60 秒</string>
+    <string name="s_baocun_60miao_shuoming">更省電；異常退出時最多丟一分鐘的學習</string>
+    <string name="s_yitaotai_tongji">已累計淘汰 %1$d 條冷詞（詞表上限 5000 條）</string>
+    <string name="s_shengdianmoshi_tishi">省電模式開啟中：實際按 60 秒延後寫入</string>
 </resources>

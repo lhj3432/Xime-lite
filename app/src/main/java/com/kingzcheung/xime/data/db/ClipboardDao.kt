@@ -44,8 +44,11 @@ interface ClipboardDao {
      * 只算 `isQuickSend = 0` 的历史条目：快捷发送与剪贴板同表，若不排除，
      * 增删快捷短语会让「剪贴板历史」的数字跟着变；图片条目 text 为空串，
      * 其占用由图片文件目录单独统计，这里不会重复计算。
+     *
+     * 用 `LENGTH(CAST(text AS BLOB))` 取 UTF-8 字节数：SQLite 的 `LENGTH(text)`
+     * 对 TEXT 返回字符数，中文按一个字算 1，实际占 3 字节，会让统计偏小。
      */
-    @Query("SELECT COALESCE(SUM(LENGTH(text)), 0) FROM clipboard_entries WHERE isQuickSend = 0")
+    @Query("SELECT COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) FROM clipboard_entries WHERE isQuickSend = 0")
     suspend fun clipboardTextBytes(): Long
 
     /** 图片占用总字节（配额上限判定）。 */

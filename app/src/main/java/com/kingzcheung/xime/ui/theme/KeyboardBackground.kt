@@ -20,7 +20,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import com.kingzcheung.xime.settings.BackgroundConfig
 import kotlinx.coroutines.Dispatchers
@@ -115,12 +118,15 @@ fun Modifier.keyboardBackground(
             if (src.isNullOrBlank()) return this.then(Modifier.background(fallbackColor))
 
             var imageBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(src) {
+            // 按屏幕宽度降采样解码：底图只铺在键盘上，4K 壁纸全尺寸解码会解出
+            // 几十 MB 位图，切主题/弹键盘时是明显的内存与 GPU 峰值。
+            val targetWidthPx = with(LocalDensity.current) {
+                LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+            }
+            LaunchedEffect(src, targetWidthPx) {
                 imageBitmap = try {
                     withContext(Dispatchers.Default) {
-                        openThemeImageStream(context, src)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                        }
+                        decodeSampledThemeImage(context, src, targetWidthPx)
                     }
                 } catch (e: Exception) { null }
             }
@@ -244,5 +250,28 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawImageBackground
                 )
             }
         }
+    }
+}
+
+/**
+ * 按目标宽度整数倍降采样解码主题底图。
+ *
+ * 底图只铺在键盘上，而用户常选手机原图（3000–4000px 宽）。全尺寸解码会解出
+ * 数十 MB 位图，切换主题、弹出键盘时都造成内存与 GPU 上传尖峰。这里先只读
+ * 尺寸（inJustDecodeBounds），再按 2 的幂次降采样，输出宽度不会小于目标宽度。
+ */
+private fun decodeSampledThemeImage(context: android.content.Context, src: String, targetWidthPx: Int): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    openThemeImageStream(context, src)?.use { stream -> BitmapFactory.decodeStream(stream, null, bounds) }
+
+    var sampleSize = 1
+    val width = bounds.outWidth
+    if (width > 0 && targetWidthPx > 0) {
+        while (width / (sampleSize * 2) >= targetWidthPx) sampleSize *= 2
+    }
+
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+    return openThemeImageStream(context, src)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, options)?.asImageBitmap()
     }
 }

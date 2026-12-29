@@ -1,11 +1,8 @@
 package com.kingzcheung.xime.ui.keyboard
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,14 +36,17 @@ fun FloatingExitGlow(
     glowColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val transition = rememberInfiniteTransition(label = "floatingExitGlow")
-    val pulse by transition.animateFloat(
-        initialValue = 0.55f,
+    // 三次脉冲后停在最亮：原来用 infiniteRepeatable 永不停止，只要提示在就持续请求帧，
+    // 拖动全程白烧 GPU。这里用有限关键帧，约 2 秒后自然结束。
+    val pulse by animateFloatAsState(
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse,
-        ),
+        animationSpec = keyframes {
+            durationMillis = 1950
+            0.55f at 0
+            1f at 650 using FastOutSlowInEasing
+            0.55f at 1300
+            1f at 1950 using FastOutSlowInEasing
+        },
         label = "glowPulse",
     )
     Box(

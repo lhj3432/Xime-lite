@@ -20,6 +20,14 @@ interface LearningLookup {
     /** prev 作为前词的总次数（上下文搭配的归一化分母）。 */
     fun prevTotal(prev: String): Int
 
+    /**
+     * 学习数据版本号：任何增删改都会变。
+     *
+     * 候选重排用它做缓存失效判定（同一编码重复渲染不必重新打分）。默认 0 表示
+     * 实现方不提供版本（缓存将始终命中），因此真正带缓存的调用方必须拿得到非 0 值。
+     */
+    val statVersion: Long get() = 0L
+
     /** 是否已在词表里（分词做最长匹配用）。默认按 [stat] 判定，实现方可覆盖为 O(1)。 */
     fun isKnownWord(word: String): Boolean = stat(word) != null
 
