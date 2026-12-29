@@ -197,16 +197,33 @@ fun BackupSettingsContent(
                             isWorking = false
                             result.fold(
                                 onSuccess = { backup ->
+                                    // 词库与学习库可能只导出了其中一份（另一个为空），按实际情况拼提示
+                                    val lines = buildList {
+                                        backup.fileName?.let { name ->
+                                            add(
+                                                "${tr(R.string.s_cikubeifenwancheng)}: $name\n" + tr(
+                                                    R.string.s_gongx_tiaociku,
+                                                    backup.entryCount.toString(),
+                                                    backup.dictCount.toString(),
+                                                    backup.userDictEntryCount.toString(),
+                                                    backup.phraseCount.toString(),
+                                                )
+                                            )
+                                        }
+                                        backup.learningFileName?.let { name ->
+                                            add(
+                                                tr(
+                                                    R.string.s_xuexikubeifenwancheng,
+                                                    name,
+                                                    backup.learningWords.toString(),
+                                                    backup.learningBigrams.toString(),
+                                                )
+                                            )
+                                        }
+                                    }
                                     Toast.makeText(
                                         context,
-                                        "${tr(R.string.s_cikubeifenwancheng)}: ${backup.fileName}\n" +
-                                            tr(
-                                                R.string.s_gongx_tiaociku,
-                                                backup.entryCount.toString(),
-                                                backup.dictCount.toString(),
-                                                backup.userDictEntryCount.toString(),
-                                                backup.phraseCount.toString(),
-                                            ),
+                                        lines.joinToString("\n"),
                                         Toast.LENGTH_LONG
                                     ).show()
                                 },

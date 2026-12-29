@@ -646,7 +646,8 @@
     <string name="s_haiweibeifen">还没有做过备份</string>
     <string name="s_daochudaoxiazaimulu">导出到系统下载目录</string>
     <string name="s_beifenciku">备份词库</string>
-    <string name="s_beifenciku_shuoming">把导入词库、用户词库和快捷短语合并成一个词库文件（可直接在「导入词库」里重新导入），写入系统下载目录</string>
+    <string name="s_beifenciku_shuoming">把导入词库、用户词库和快捷短语合并成一个词库文件（可直接在「导入词库」里重新导入），同时导出本地学习记录，一并写入系统下载目录</string>
+    <string name="s_xuexikubeifenwancheng">学习库已导出：%1$s（%2$s 词 / %3$s 搭配）</string>
     <string name="s_meiyoukebeifendeciku">还没有可备份的词库：既没有导入的词库，也没有用户词库或快捷短语</string>
     <string name="s_cikubeifenwancheng">词库备份完成</string>
     <string name="s_cikubeifenshibai">词库备份失败：%1$s</string>
@@ -680,6 +681,8 @@
     <string name="s_cibiao_zidingyi_shuoming">手动输入 1000–50000 条</string>
     <string name="s_cibiao_shuru_tishi">条数</string>
     <string name="s_cibiao_fanwei_tishi">请输入 1000–50000 之间的整数</string>
+    <string name="s_cibiao_dapei">搭配上限 %1$s 条（词表 × 8）</string>
+    <string name="s_cibiao_jinlin">已接近上限，调大上限可避免冷词被淘汰</string>
     <string name="s_cibiao_yixiaoguo">词表上限已生效</string>
     <string name="s_cibiao_xiacishengxiao">已保存，输入法下次启动生效</string>
     <string name="s_shengdianmoshi_tishi">省电模式开启中：实际按 60 秒延后写入</string>

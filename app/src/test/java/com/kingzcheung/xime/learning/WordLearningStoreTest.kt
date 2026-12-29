@@ -149,6 +149,47 @@ class WordLearningStoreTest {
     }
 
     @Test
+    fun `搭配上限跟随词表上限`() {
+        val s = WordLearningStore(directory = null)
+        s.setMaxWords(1000)
+        assertEquals("搭配上限 = 词表 × 8", 8000, WordLearningStore.bigramCapFor(1000))
+
+        // 100 个前词 × 81 个后词，来回各记一遍，约 1.6 万条搭配，远超 8000 上限
+        for (a in 0 until 100) {
+            val prev = "${(0x4E00 + a).toChar()}前"
+            for (b in 0..80) {
+                val next = "${(0x4E00 + b).toChar()}后"
+                s.recordCommitted(prev, LearningProfile.BALANCED)
+                s.recordCommitted(next, LearningProfile.BALANCED)
+            }
+        }
+        assertTrue("先确认确实超限", s.stats().bigrams > 8000)
+
+        s.prune()
+
+        assertEquals("按搭配上限的 90% 保留", 7200, s.stats().bigrams)
+        assertEquals("词条未超限不该被动", 181, s.stats().words)
+    }
+
+    @Test
+    fun `导出快照含词条与搭配并带可读行格式`() {
+        val dir = java.nio.file.Files.createTempDirectory("xime-learning-export").toFile()
+        try {
+            val s = WordLearningStore(directory = dir)
+            s.recordCommitted("今天", LearningProfile.BALANCED)
+            s.recordCommitted("天气", LearningProfile.BALANCED)
+            s.saveNow()
+
+            val text = WordLearningStore.exportSnapshot(dir)
+            assertNotNull("有记录就该导出", text)
+            assertTrue(text!!.contains("W\t今天"))
+            assertTrue(text.contains("B\t今天\t天气\t1"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `淘汰计数随快照落盘并能在下次启动读回`() {
         val dir = java.nio.file.Files.createTempDirectory("xime-learning").toFile()
         try {

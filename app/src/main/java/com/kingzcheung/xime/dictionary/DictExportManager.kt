@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.i18n.tr
+import com.kingzcheung.xime.learning.WordLearningStore
 import com.kingzcheung.xime.settings.DictEntry
 import com.kingzcheung.xime.settings.DictionaryHelper
 import com.kingzcheung.xime.settings.RimeExportManager
@@ -40,8 +41,12 @@ object DictExportManager {
 
     private const val DOWNLOAD_MIME = "text/plain"
 
+    /** 学习库导出 MIME：TSV，仍用 text/plain 兜底兼容老系统与下载管理器。 */
+    private const val LEARNING_MIME = "text/tab-separated-values"
+
     data class DictBackup(
-        val fileName: String,
+        /** 合并词库文件名；只有学习记录可导出时为 null（不产出一个空词库文件）。 */
+        val fileName: String?,
         /** 全部词条数（导入词库 + 用户词库 + 快捷短语）。 */
         val entryCount: Int,
         /** 导入词库（派生词典）的本数。 */
@@ -53,12 +58,34 @@ object DictExportManager {
         /** 快捷短语条数。 */
         val phraseCount: Int,
         val savedToDownloads: Boolean,
+        /** 随包导出的学习库文件名（没有学习记录时为 null）。 */
+        val learningFileName: String? = null,
+        /** 导出的学习库词条数。 */
+        val learningWords: Int = 0,
+        /** 导出的学习库搭配条数。 */
+        val learningBigrams: Int = 0,
     )
 
     /** 导出文件名：`Xime词库备份-<yyyy-MM-dd-HHmm>.txt`，同一分钟内重复导出会覆盖同名文件。 */
     internal fun fileName(now: Long): String {
         val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(now))
         return "Xime词库备份-$stamp.txt"
+    }
+
+    /** 学习库导出文件名：与词库备份同一时间戳，便于配对。 */
+    internal fun learningFileName(now: Long): String {
+        val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(now))
+        return "Xime学习库-$stamp.tsv"
+    }
+
+    /** 学习库导出文件头（读取端会跳过没有制表符的行，原样当 learning.tsv 也能用）。 */
+    internal fun learningHeader(now: Long, words: Int, bigrams: Int): String = buildString {
+        append("# Xime 本地学习记录（词频 + 相邻搭配）\n")
+        append("# 生成时间：")
+        append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now)))
+        append('\n')
+        append("# 规模：$words 个词 / $bigrams 条搭配\n")
+        append("# 行格式：W 词 次数 最近使用毫秒；B 前词 后词 次数；T 累计淘汰数（制表符分列）\n")
     }
 
     /**
@@ -192,69 +219,108 @@ object DictExportManager {
                 DictionaryHelper.parseCodeTable(file.readText(Charsets.UTF_8))
             }.getOrDefault(emptyList())
         }
-        if (records.isEmpty() && userDictEntries.isEmpty() && phrases.isEmpty()) {
+        // 学习库跟词库一起导出：两者都是「换个设备还得靠备份带过去」的本地积累，
+        // 用户心里只有一个「备份词库」按钮，不该再让他去别处找第二份。
+        val learningDir = File(context.filesDir, "learning")
+        val learningBody = WordLearningStore.exportSnapshot(learningDir)
+        val learningStats = WordLearningStore.stats(learningDir)
+        val hasDictContent = records.isNotEmpty() || userDictEntries.isNotEmpty() || phrases.isNotEmpty()
+        if (!hasDictContent && learningBody == null) {
             throw IllegalStateException(tr(R.string.s_meiyoukebeifendeciku))
         }
 
         val now = System.currentTimeMillis()
-        val name = fileName(now)
-        val header = buildString {
-            append("# Xime 词库备份\n")
-            append("# 生成时间：")
-            append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now)))
-            append('\n')
-            append("# 导入词库：")
-            append(
-                if (records.isEmpty()) "无"
-                else "${records.joinToString("、") { it.displayName }}（共 ${records.size} 个词库）"
-            )
-            append('\n')
-            append("# 用户词库：")
-            append(if (userDictCount == 0) "无" else "$userDictCount 个（${userDictEntries.size} 条）")
-            append('\n')
-            append("# 快捷短语：")
-            append(if (phrases.isEmpty()) "无" else "${phrases.size} 条")
-            append('\n')
-            append("# 格式：每行「词 拼音 词频」，拼音音节用 ' 分隔；")
-            append("可直接在「词库管理 → 导入词库」里重新导入\n")
+        var dictFileName: String? = null
+        var entryCount = 0
+
+        if (hasDictContent) {
+            val name = fileName(now)
+            val header = buildString {
+                append("# Xime 词库备份\n")
+                append("# 生成时间：")
+                append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now)))
+                append('\n')
+                append("# 导入词库：")
+                append(
+                    if (records.isEmpty()) "无"
+                    else "${records.joinToString("、") { it.displayName }}（共 ${records.size} 个词库）"
+                )
+                append('\n')
+                append("# 用户词库：")
+                append(if (userDictCount == 0) "无" else "$userDictCount 个（${userDictEntries.size} 条）")
+                append('\n')
+                append("# 快捷短语：")
+                append(if (phrases.isEmpty()) "无" else "${phrases.size} 条")
+                append('\n')
+                append("# 格式：每行「词 拼音 词频」，拼音音节用 ' 分隔；")
+                append("可直接在「词库管理 → 导入词库」里重新导入\n")
+            }
+
+            val temp = File(context.cacheDir, name)
+            try {
+                val written = temp.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    var count = writeMerged(rimeDir, records.map { it.id }, header, writer)
+                    count += writeEntries(userDictEntries, writer)
+                    count + writeEntries(phrases, writer)
+                }
+                if (written <= 0) {
+                    throw IllegalStateException(tr(R.string.s_meiyoukebeifendeciku))
+                }
+                entryCount = written
+                val saved = try {
+                    RimeExportManager.saveFileToDownloads(context, temp, name, DOWNLOAD_MIME)
+                } catch (e: Exception) {
+                    Log.e(TAG, "save dict backup failed", e)
+                    false
+                }
+                if (!saved) {
+                    throw IllegalStateException(tr(R.string.s_xierudaoxiazaimulushibai))
+                }
+                dictFileName = name
+            } finally {
+                temp.delete()
+            }
         }
 
-        val temp = File(context.cacheDir, name)
-        try {
-            var derivativeCount = 0
-            val entryCount = temp.bufferedWriter(Charsets.UTF_8).use { writer ->
-                derivativeCount = writeMerged(rimeDir, records.map { it.id }, header, writer)
-                derivativeCount += writeEntries(userDictEntries, writer)
-                derivativeCount + writeEntries(phrases, writer)
+        var learningFileName: String? = null
+        if (learningBody != null) {
+            val name = learningFileName(now)
+            val header = learningHeader(now, learningStats.words, learningStats.bigrams)
+            val temp = File(context.cacheDir, name)
+            try {
+                temp.writeText(header + learningBody, Charsets.UTF_8)
+                val saved = try {
+                    RimeExportManager.saveFileToDownloads(context, temp, name, LEARNING_MIME)
+                } catch (e: Exception) {
+                    Log.e(TAG, "save learning backup failed", e)
+                    false
+                }
+                if (!saved) {
+                    throw IllegalStateException(tr(R.string.s_xierudaoxiazaimulushibai))
+                }
+                learningFileName = name
+            } finally {
+                temp.delete()
             }
-            if (entryCount <= 0) {
-                throw IllegalStateException(tr(R.string.s_meiyoukebeifendeciku))
-            }
-            val saved = try {
-                RimeExportManager.saveFileToDownloads(context, temp, name, DOWNLOAD_MIME)
-            } catch (e: Exception) {
-                Log.e(TAG, "save dict backup failed", e)
-                false
-            }
-            if (!saved) {
-                throw IllegalStateException(tr(R.string.s_xierudaoxiazaimulushibai))
-            }
-            Log.i(
-                TAG,
-                "dict backup ok entries=$entryCount dicts=${records.size} " +
-                    "userDicts=$userDictCount phrases=${phrases.size} file=$name"
-            )
-            DictBackup(
-                fileName = name,
-                entryCount = entryCount,
-                dictCount = records.size,
-                userDictCount = userDictCount,
-                userDictEntryCount = userDictEntries.size,
-                phraseCount = phrases.size,
-                savedToDownloads = true,
-            )
-        } finally {
-            temp.delete()
         }
+
+        Log.i(
+            TAG,
+            "lexicon backup ok dict=$dictFileName entries=$entryCount dicts=${records.size} " +
+                "userDicts=$userDictCount phrases=${phrases.size} " +
+                "learning=$learningFileName words=${learningStats.words} bigrams=${learningStats.bigrams}"
+        )
+        DictBackup(
+            fileName = dictFileName,
+            entryCount = entryCount,
+            dictCount = records.size,
+            userDictCount = userDictCount,
+            userDictEntryCount = userDictEntries.size,
+            phraseCount = phrases.size,
+            savedToDownloads = true,
+            learningFileName = learningFileName,
+            learningWords = learningStats.words,
+            learningBigrams = learningStats.bigrams,
+        )
     }
 }

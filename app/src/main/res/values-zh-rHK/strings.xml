@@ -660,6 +660,8 @@
     <string name="s_cibiao_zidingyi_shuoming">手動輸入 1000–50000 條</string>
     <string name="s_cibiao_shuru_tishi">條數</string>
     <string name="s_cibiao_fanwei_tishi">請輸入 1000–50000 之間的整數</string>
+    <string name="s_cibiao_dapei">搭配上限 %1$s 條（詞表 × 8）</string>
+    <string name="s_cibiao_jinlin">已接近上限，調大上限可避免冷詞被淘汰</string>
     <string name="s_cibiao_yixiaoguo">詞表上限已生效</string>
     <string name="s_cibiao_xiacishengxiao">已儲存，輸入法下次啟動生效</string>
     <string name="s_shengdianmoshi_tishi">省電模式開啟中：實際按 60 秒延後寫入</string>

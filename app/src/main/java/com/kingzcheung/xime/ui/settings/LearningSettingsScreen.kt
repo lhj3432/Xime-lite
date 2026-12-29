@@ -252,11 +252,29 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                     Text(
+                        text = tr(
+                            R.string.s_cibiao_dapei,
+                            WordLearningStore.bigramCapFor(maxWords).toString()
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    Text(
                         text = tr(R.string.s_cibiaoshangxian_jianjie),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
+                    // 用量压到上限 95% 时提前提醒：等到真开始淘汰冷词再说，用户只会觉得「候选变笨了」
+                    if (stats != null && statsSnapshot.words >= maxWords * 0.95f) {
+                        Text(
+                            text = tr(R.string.s_cibiao_jinlin),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
                     MAX_WORD_OPTIONS.forEach { option ->
                         LearningProfileOptionRow(
                             title = maxWordsTitle(option),

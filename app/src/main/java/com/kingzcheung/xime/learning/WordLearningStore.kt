@@ -51,8 +51,18 @@ class WordLearningStore(
          * 手感与「立即」无差别。
          */
         const val IMMEDIATE_COALESCE_MS = 800L
-        private const val MAX_BIGRAMS = 40000
-        private const val TRIM_BIGRAMS = 32000
+
+        /**
+         * 搭配上限 = 词表上限 × 该系数。
+         *
+         * 一个人平均每个词后面跟 8 个不同搭配已属高水平（多数词只有 2–3 个），
+         * 固定 4 万条在词表调到 2 万时明显偏少、调到 3 千时又白占内存；跟着词表走，
+         * 用户调多大都自洽。
+         */
+        const val BIGRAMS_PER_WORD = 8
+
+        /** 搭配裁剪水位（相对上限），与词表的 90% 同理留滞回。 */
+        private const val BIGRAM_TRIM_KEEP_RATIO = 0.9f
         /**
          * 落盘空闲间隔默认值（毫秒）。
          *
@@ -128,6 +138,26 @@ class WordLearningStore(
             val store = active?.takeIf { it.isLoaded } ?: return false
             store.setMaxWords(value)
             return true
+        }
+
+        /** 给定词表上限时的搭配上限（设置页展示与实际裁剪共用同一算式）。 */
+        fun bigramCapFor(maxWords: Int): Int = maxWords * BIGRAMS_PER_WORD
+
+        /**
+         * 导出学习库快照文本（「备份词库」里附带导出，设置页不需要单独入口）。
+         *
+         * 进程内有已加载实例时取内存态（最新），否则退回读文件；两者都空时返回 null，
+         * 由调用方决定「没有可备份的学习记录」。
+         */
+        fun exportSnapshot(directory: File?): String? {
+            val store = active?.takeIf { it.isLoaded }
+            if (store != null) {
+                val body = synchronized(store.lock) { store.buildSnapshot() }
+                return body.ifBlank { null }
+            }
+            val file = directory?.let { File(it, FILE_NAME) } ?: return null
+            if (!file.isFile) return null
+            return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()?.ifBlank { null }
         }
 
         /** 清除全部学习数据：内存态 + 磁盘文件（设置页调用，可在任意线程）。 */
@@ -478,22 +508,7 @@ class WordLearningStore(
             if (!dirty) return
             dirty = false
             prune()
-            buildString {
-                for ((word, stat) in words) {
-                    append("W\t").append(word).append('\t')
-                        .append(String.format(Locale.US, "%.2f", stat.count)).append('\t')
-                        .append(stat.lastUsedMs).append('\n')
-                }
-                for ((prev, row) in bigrams) {
-                    for ((next, count) in row) {
-                        append("B\t").append(prev).append('\t').append(next).append('\t')
-                            .append(count).append('\n')
-                    }
-                }
-                if (trimmedTotal > 0) {
-                    append("T\t").append(trimmedTotal).append('\n')
-                }
-            }
+            buildSnapshot()
         }
         // 同一时刻只允许一个写手：tmp 是固定文件名，并发写会让两条快照交错落盘。
         synchronized(saveLock) {
@@ -514,6 +529,29 @@ class WordLearningStore(
             }.onFailure {
                 synchronized(lock) { dirty = true }
             }
+        }
+    }
+
+    /**
+     * 拼出学习库文本快照（落盘与导出共用），调用方必须已持有 [lock]。
+     *
+     * 行格式 `W\t词\t次数\t最近使用毫秒`、`B\t前词\t后词\t次数`、`T\t累计淘汰数`；
+     * 备份导出的文件头另加 `#` 注释，读取端会跳过无制表符的行。
+     */
+    private fun buildSnapshot(): String = buildString {
+        for ((word, stat) in words) {
+            append("W\t").append(word).append('\t')
+                .append(String.format(Locale.US, "%.2f", stat.count)).append('\t')
+                .append(stat.lastUsedMs).append('\n')
+        }
+        for ((prev, row) in bigrams) {
+            for ((next, count) in row) {
+                append("B\t").append(prev).append('\t').append(next).append('\t')
+                    .append(count).append('\n')
+            }
+        }
+        if (trimmedTotal > 0) {
+            append("T\t").append(trimmedTotal).append('\n')
         }
     }
 
@@ -554,15 +592,17 @@ class WordLearningStore(
             words.putAll(keep)
             changed = true
         }
+        val bigramCap = bigramCapFor(cap)
         val total = bigrams.values.sumOf { it.size }
-        if (total > MAX_BIGRAMS) {
+        if (total > bigramCap) {
+            val keepCount = (bigramCap * BIGRAM_TRIM_KEEP_RATIO).toInt().coerceAtLeast(1)
             val pairs = ArrayList<Triple<String, String, Int>>(total)
             bigrams.forEach { (prev, row) ->
                 row.forEach { (next, count) -> pairs.add(Triple(prev, next, count)) }
             }
             pairs.sortByDescending { it.third }
             bigrams.clear()
-            pairs.take(TRIM_BIGRAMS).forEach { (prev, next, count) ->
+            pairs.take(keepCount).forEach { (prev, next, count) ->
                 bigrams.getOrPut(prev) { HashMap() }[next] = count
             }
             changed = true
