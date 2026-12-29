@@ -205,4 +205,91 @@ class WordLearningStoreTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `用户词库里的冷词不会被淘汰`() {
+        val s = WordLearningStore(directory = null)
+        // 先上屏的词最冷（创建最早、新近度最低），不加保护必然被裁掉
+        s.recordCommitted("免裁", LearningProfile.BALANCED)
+        fillWords(s, 5000)
+        assertEquals(5001, s.stats().words)
+
+        s.protectedWordsProvider = { setOf("免裁") }
+        s.prune()
+
+        assertNotNull("用户词库里的词必须留下", s.stat("免裁"))
+        assertEquals("其余仍按上限裁剪", 4500, s.stats().words)
+        assertEquals(501, s.stats().trimmed)
+    }
+
+    @Test
+    fun `保护集合读不出来时整轮不裁剪`() {
+        val s = WordLearningStore(directory = null)
+        fillWords(s, 5001)
+        s.protectedWordsProvider = { null }
+
+        s.prune()
+
+        assertEquals("读不到保护集合就不裁，宁可超限也不误伤", 5001, s.stats().words)
+        assertEquals(0, s.stats().trimmed)
+    }
+
+    @Test
+    fun `未注入保护提供者时按无保护裁剪`() {
+        val s = WordLearningStore(directory = null)
+        fillWords(s, 5001)
+        s.prune()
+        assertEquals(4500, s.stats().words)
+    }
+
+    @Test
+    fun `受保护词条数只数交集`() {
+        val s = WordLearningStore(directory = null)
+        s.recordCommitted("苹果", LearningProfile.BALANCED)
+        s.recordCommitted("香蕉", LearningProfile.BALANCED)
+
+        assertEquals(1, s.protectedCount(setOf("苹果", "用户词库里别的词")))
+        assertEquals(0, s.protectedCount(emptySet()))
+        assertEquals(2, s.protectedCount(setOf("苹果", "香蕉")))
+    }
+
+    @Test
+    fun `protectionForRead 复用同一份快照`() {
+        val s = WordLearningStore(directory = null)
+        var reads = 0
+        s.protectedWordsProvider = {
+            reads++
+            setOf("苹果")
+        }
+
+        assertEquals(setOf("苹果"), s.protectionForRead())
+        assertEquals(setOf("苹果"), s.protectionForRead())
+        assertEquals("第二次应复用快照，不再读词库", 1, reads)
+    }
+
+    @Test
+    fun `未注入提供者时 protectionForRead 返回空集`() {
+        val s = WordLearningStore(directory = null)
+        assertTrue(s.protectionForRead().isEmpty())
+    }
+
+    @Test
+    fun `learnedWordsIn 只返回交集`() {
+        val s = WordLearningStore(directory = null)
+        s.recordCommitted("苹果", LearningProfile.BALANCED)
+        s.recordCommitted("香蕉", LearningProfile.BALANCED)
+
+        assertEquals(setOf("苹果"), s.learnedWordsIn(setOf("苹果", "梨")))
+        assertTrue(s.learnedWordsIn(emptySet()).isEmpty())
+    }
+
+    @Test
+    fun `recentActiveCount 按时间窗统计`() {
+        val s = WordLearningStore(directory = null)
+        s.recordCommitted("苹果", LearningProfile.BALANCED)
+        s.recordCommitted("香蕉", LearningProfile.BALANCED)
+
+        assertEquals(2, s.recentActiveCount(System.currentTimeMillis() - 86_400_000L))
+        assertEquals(0, s.recentActiveCount(System.currentTimeMillis() + 60_000L))
+    }
 }

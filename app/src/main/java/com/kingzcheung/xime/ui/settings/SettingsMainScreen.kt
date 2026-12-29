@@ -284,6 +284,7 @@ fun SettingsMainContent(
                         onClick = onNavigateToClipboard,
                         showArrow = true
                     )
+                    SettingsRowDivider()
                     SettingsItem(
                         icon = Icons.TwoTone.Backup,
                         title = tr(R.string.s_tongbuyubeifen),
@@ -298,7 +299,7 @@ fun SettingsMainContent(
                 SettingsSection(title = tr(R.string.s_guanyu), content = {
                     SettingsItem(
                         icon = Icons.TwoTone.Info,
-                        title = tr(R.string.s_guanyu),
+                        title = tr(R.string.s_banbenyuxinxi),
                         subtitle = tr(R.string.s_banbenxinxi_kaifazhe_lianxifangshi),
                         onClick = onNavigateToAbout,
                         showArrow = true

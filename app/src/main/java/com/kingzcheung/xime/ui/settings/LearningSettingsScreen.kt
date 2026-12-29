@@ -46,7 +46,9 @@ import com.kingzcheung.xime.learning.WordLearningStore
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kingzcheung.xime.settings.DictEntry
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.UserDictProtection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -84,11 +86,37 @@ fun LearningSettingsContent(onBack: () -> Unit) {
     // 统计必须在 IO 线程算：满量学习库是 5000 词条 + 4 万搭配，
     // 在组合期同步扫文件会卡住首帧。null 表示「还没算出来」。
     var stats by remember { mutableStateOf<WordLearningStore.Stats?>(null) }
+    // 用户词库中「已经进了学习库」的词（这些才真的会被保护）；null = 读不到，不显示
+    var learnedProtected by remember { mutableStateOf<Set<String>?>(null) }
+    // 最近 7 天还活动过的词条数，用来估算「多久到上限」；null = 读不到
+    var recentActive by remember { mutableStateOf<Int?>(null) }
     var statsToken by remember { mutableIntStateOf(0) }
     LaunchedEffect(statsToken) {
-        stats = withContext(Dispatchers.IO) {
-            runCatching { WordLearningStore.stats(learningDir) }.getOrNull()
-        } ?: WordLearningStore.Stats(0, 0)
+        val loaded = withContext(Dispatchers.IO) {
+            val storeStats = runCatching { WordLearningStore.stats(learningDir) }.getOrNull()
+                ?: WordLearningStore.Stats(0, 0)
+            // 读 userdb 走 JNI，必须留在 IO 线程；关掉保护时按空处理，不白读一遍
+            val protection = if (
+                runCatching { SettingsPreferences.isUserDictProtectionEnabled(context) }
+                    .getOrDefault(true)
+            ) {
+                // 键盘在跑时复用裁剪用的那份快照，避免为一行统计再遍历一次 userdb
+                WordLearningStore.protectionSnapshotOrNull()
+                    ?: runCatching { UserDictProtection.wordsOrNull(context) }.getOrNull()
+            } else {
+                emptySet()
+            }
+            // 只有「用户词库 ∩ 学习库」才算真被保护，只列用户词库会让数字虚高
+            val learned = runCatching {
+                WordLearningStore.learnedWords(learningDir, protection ?: emptySet())
+            }.getOrNull()
+            val recent = runCatching { WordLearningStore.recentActiveCount(learningDir, 7) }
+                .getOrNull()
+            Triple(storeStats, learned, recent)
+        }
+        stats = loaded.first
+        learnedProtected = loaded.second
+        recentActive = loaded.third
     }
     // 用户去别的应用打了一段字再回来，数字会变：回到前台重算一次，别显示过期统计。
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -100,6 +128,10 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var showClearConfirm by remember { mutableStateOf(false) }
+    // 「固定词」清单：点开才读（读 userdb 走 JNI），null 表示还没读或读不到
+    var showProtectedList by remember { mutableStateOf(false) }
+    var protectedEntries by remember { mutableStateOf<List<DictEntry>?>(null) }
+    var showAllProtected by remember { mutableStateOf(false) }
     // 省电模式下实际写入间隔会被抬到 60 s，这里给一句提示，免得用户以为设置没生效
     val powerSaveActive = remember {
         runCatching {
@@ -119,6 +151,13 @@ fun LearningSettingsContent(onBack: () -> Unit) {
     }
     var showMaxWordsDialog by remember { mutableStateOf(false) }
     var maxWordsDraft by remember { mutableStateOf("") }
+    // 用户词库里的词是否免于冷词淘汰（默认开）
+    var protectUserDict by remember {
+        mutableStateOf(
+            runCatching { SettingsPreferences.isUserDictProtectionEnabled(context) }
+                .getOrDefault(true)
+        )
+    }
 
     // 写偏好 + 立即推给运行中的输入法（会顺带按新上限裁剪），统计随即重算，界面数字与上限同步
     val applyMaxWords: (Int) -> Unit = { raw ->
@@ -134,6 +173,18 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         }
     }
     val statsSnapshot = stats ?: WordLearningStore.Stats(0, 0)
+
+    /**
+     * 按最近 7 天的活动词数估「还要多久撞上限」。
+     *
+     * @return 预计天数；预估不出（没余量 / 近期无活动 / 读不到）时返回 null，界面就不显示这一行
+     */
+    fun estimateTrimDays(): Int? {
+        val remaining = maxWords - statsSnapshot.words
+        val active = recentActive ?: return null
+        if (remaining <= 0 || active <= 0) return null
+        return ((remaining.toLong() * 7 + active - 1) / active).toInt().coerceAtLeast(1)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
@@ -266,6 +317,18 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
+                    SettingsRowDivider()
+                    LearningSwitchRow(
+                        title = tr(R.string.s_yonghuciku_miantaotai),
+                        subtitle = tr(R.string.s_yonghuciku_miantaotai_shuoming),
+                        checked = protectUserDict,
+                        onCheckedChange = {
+                            protectUserDict = it
+                            runCatching {
+                                SettingsPreferences.setUserDictProtectionEnabled(context, it)
+                            }
+                        }
+                    )
                     // 用量压到上限 95% 时提前提醒：等到真开始淘汰冷词再说，用户只会觉得「候选变笨了」
                     if (stats != null && statsSnapshot.words >= maxWords * 0.95f) {
                         Text(
@@ -303,6 +366,29 @@ fun LearningSettingsContent(onBack: () -> Unit) {
 
             item {
                 SettingsSection(title = tr(R.string.s_xuexishuju), content = {
+                    // 固定词清单：让用户能核对到底是哪几条被保护，而不是只看到一个数字
+                    learnedProtected?.size?.takeIf { it > 0 }?.let { fixed ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showProtectedList = true }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr(R.string.s_chakangudingci),
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = tr(R.string.s_gudingci_shuoming, fixed),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        SettingsRowDivider()
+                    }
                     // 换设备或想回到默认排序时用：清掉词频与搭配，键盘在跑也一并清内存
                     Row(
                         modifier = Modifier
@@ -321,15 +407,44 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                                     stats == null -> tr(R.string.s_xuexijilu_duquzhong)
                                     statsSnapshot.words == 0 && statsSnapshot.bigrams == 0 ->
                                         tr(R.string.s_xuexijilu_weikong)
-                                    else -> tr(
-                                        R.string.s_xuexijilu_tongji,
-                                        statsSnapshot.words,
-                                        statsSnapshot.bigrams
-                                    )
+                                    else -> {
+                                        // 一行读完：学了多少、离上限还差多少、其中几条已固定
+                                        val remaining = (maxWords - statsSnapshot.words)
+                                            .coerceAtLeast(0)
+                                        val fixed = learnedProtected?.size ?: 0
+                                        if (fixed > 0) {
+                                            tr(
+                                                R.string.s_xuexijilu_yuliang_guding,
+                                                statsSnapshot.words,
+                                                statsSnapshot.bigrams,
+                                                remaining,
+                                                fixed
+                                            )
+                                        } else {
+                                            tr(
+                                                R.string.s_xuexijilu_yuliang,
+                                                statsSnapshot.words,
+                                                statsSnapshot.bigrams,
+                                                remaining
+                                            )
+                                        }
+                                    }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            // 余量太抽象，给个时间预期；7 天内没有活动就实话说不估算
+                            estimateTrimDays()?.let { days ->
+                                Text(
+                                    text = if (days > 365) {
+                                        tr(R.string.s_yuji_buhuichufa)
+                                    } else {
+                                        tr(R.string.s_yuji_shangxian, days)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             if (statsSnapshot.trimmed > 0) {
                                 Text(
                                     text = tr(
@@ -384,6 +499,77 @@ fun LearningSettingsContent(onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { showMaxWordsDialog = false }) {
+                    Text(tr(R.string.s_quxiao))
+                }
+            }
+        )
+    }
+
+    // 固定词清单：打开时才读词库，读完缓存到本页状态，反复开关不重读
+    if (showProtectedList) {
+        val all = protectedEntries
+        LaunchedEffect(Unit) {
+            if (protectedEntries == null) {
+                protectedEntries = withContext(Dispatchers.IO) {
+                    runCatching { UserDictProtection.entriesOrNull(context) }.getOrNull()
+                }
+            }
+        }
+        val learned = learnedProtected ?: emptySet()
+        val fixed = all?.let { entries ->
+            if (showAllProtected) entries else entries.filter { it.word in learned }
+        }
+        AlertDialog(
+            onDismissRequest = { showProtectedList = false },
+            title = { Text(tr(R.string.s_gudingci_biaoti, fixed?.size ?: learned.size)) },
+            text = {
+                when {
+                    fixed == null -> Text(tr(R.string.s_gudingci_duquzhong))
+                    all == null -> Text(tr(R.string.s_gudingci_duquzhong))
+                    all.isEmpty() -> Text(tr(R.string.s_gudingci_kong))
+                    fixed.isEmpty() -> Column {
+                        Text(tr(R.string.s_gudingci_douweixueguo))
+                        TextButton(onClick = { showAllProtected = true }) {
+                            Text(tr(R.string.s_kansuoyou, all.size))
+                        }
+                    }
+                    else -> Column {
+                        TextButton(onClick = { showAllProtected = !showAllProtected }) {
+                            Text(
+                                if (showAllProtected) {
+                                    tr(R.string.s_kanyixue, learned.size)
+                                } else {
+                                    tr(R.string.s_kansuoyou, all.size)
+                                }
+                            )
+                        }
+                        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                            items(fixed.size) { index ->
+                                val entry = fixed[index]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = entry.word,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = entry.code,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProtectedList = false }) {
                     Text(tr(R.string.s_quxiao))
                 }
             }

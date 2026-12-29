@@ -132,7 +132,8 @@ fun SettingsScreen(
         }
         composable(SettingsRoutes.StorageSpace) {
             StorageSpaceScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onOpenDictionary = { navController.navigate(SettingsRoutes.Dictionary) }
             )
         }
         composable(SettingsRoutes.LogViewer) {

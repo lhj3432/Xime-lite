@@ -38,6 +38,9 @@ object SettingsPreferences {
     /** 学习词表上限（条），0 / 缺省表示用 WordLearningStore 默认值。 */
     private const val KEY_LEARNING_MAX_WORDS = "learning_max_words"
 
+    /** 用户词库词条是否免于学习库冷词淘汰（默认开）。 */
+    private const val KEY_LEARNING_PROTECT_USERDICT = "learning_protect_userdict"
+
     /** 学习库落盘默认空闲间隔（秒），与 [com.kingzcheung.xime.learning.WordLearningStore.DEFAULT_SAVE_IDLE_MS] 对齐。 */
     const val DEFAULT_LEARNING_SAVE_IDLE_SEC = 30
     
@@ -439,6 +442,14 @@ object SettingsPreferences {
     fun getLearningSaveIdleSec(context: Context): Int =
         getPrefs(context).getInt(KEY_LEARNING_SAVE_IDLE_SEC, DEFAULT_LEARNING_SAVE_IDLE_SEC)
             .coerceIn(0, 300)
+
+    /** 用户词库词条免淘汰：默认开启，关掉后学习库裁剪一视同仁。 */
+    fun isUserDictProtectionEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_LEARNING_PROTECT_USERDICT, true)
+
+    fun setUserDictProtectionEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_LEARNING_PROTECT_USERDICT, enabled).apply()
+    }
 
     fun setLearningSaveIdleSec(context: Context, seconds: Int) {
         getPrefs(context).edit().putInt(KEY_LEARNING_SAVE_IDLE_SEC, seconds.coerceIn(0, 300)).apply()

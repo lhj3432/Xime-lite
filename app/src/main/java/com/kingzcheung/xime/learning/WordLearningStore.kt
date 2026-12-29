@@ -111,6 +111,89 @@ class WordLearningStore(
         }
 
         /**
+         * 学习库里有多少词同时也在用户词库中（这些词不参与冷词淘汰）。
+         *
+         * @param protection 受保护词集合；null 表示读不出来（引擎未就绪），此时返回 null
+         *   让设置页不显示这一行，而不是显示一个会误导的 0。
+         */
+        fun protectedCount(directory: File?, protection: Set<String>?): Int? {
+            if (protection == null) return null
+            if (protection.isEmpty()) return 0
+            active?.takeIf { it.isLoaded }?.let { return it.protectedCount(protection) }
+            val file = directory?.let { File(it, FILE_NAME) } ?: return 0
+            if (!file.exists()) return 0
+            var count = 0
+            runCatching {
+                file.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        if (!line.startsWith("W\t")) return@forEach
+                        val t1 = line.indexOf('\t')
+                        val t2 = line.indexOf('\t', t1 + 1)
+                        if (t2 < 0) return@forEach
+                        if (line.substring(t1 + 1, t2) in protection) count++
+                    }
+                }
+            }
+            return count
+        }
+
+        /**
+         * 给定候选词里，哪些已经进入学习库（用于「固定词」清单默认只看交集）。
+         *
+         * 全部从内存态或一次文件扫描得出，不做逐词查询。
+         */
+        fun learnedWords(directory: File?, candidates: Collection<String>): Set<String> {
+            if (candidates.isEmpty()) return emptySet()
+            val pool = HashSet<String>(candidates)
+            active?.takeIf { it.isLoaded }?.let { return it.learnedWordsIn(pool) }
+            val file = directory?.let { File(it, FILE_NAME) } ?: return emptySet()
+            if (!file.exists()) return emptySet()
+            val hit = HashSet<String>()
+            runCatching {
+                file.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        if (!line.startsWith("W\t")) return@forEach
+                        val t1 = line.indexOf('\t')
+                        val t2 = line.indexOf('\t', t1 + 1)
+                        if (t2 < 0) return@forEach
+                        val word = line.substring(t1 + 1, t2)
+                        if (word in pool) hit.add(word)
+                    }
+                }
+            }
+            return hit
+        }
+
+        /**
+         * 最近 [days] 天内还有活动（被上屏过）的词条数，用来估算「多久到上限」。
+         *
+         * 只读 lastUsedMs，不需要额外记录时间序列；判断的是"这个词最近还在用"，
+         * 不是"这词是这几天新学的"——对估算触发时点已经足够，也不必多存一份历史。
+         */
+        fun recentActiveCount(directory: File?, days: Int = 7): Int? {
+            if (days <= 0) return 0
+            val since = System.currentTimeMillis() - days * 86_400_000L
+            active?.takeIf { it.isLoaded }?.let { return it.recentActiveCount(since) }
+            val file = directory?.let { File(it, FILE_NAME) } ?: return 0
+            if (!file.exists()) return 0
+            var count = 0
+            runCatching {
+                file.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        if (!line.startsWith("W\t")) return@forEach
+                        val t1 = line.indexOf('\t')
+                        val t2 = line.indexOf('\t', t1 + 1)
+                        val t3 = line.indexOf('\t', t2 + 1)
+                        if (t3 < 0) return@forEach
+                        val lastUsed = line.substring(t3 + 1).toLongOrNull() ?: return@forEach
+                        if (lastUsed >= since) count++
+                    }
+                }
+            }
+            return count
+        }
+
+        /**
          * 让进程内实例重读磁盘（备份恢复导入后调用）。
          *
          * @return false 表示当前进程还没有实例（下次创建时自然读到新文件），true 表示已重载
@@ -139,6 +222,14 @@ class WordLearningStore(
             store.setMaxWords(value)
             return true
         }
+
+        /**
+         * 进程内实例已有的受保护词快照（没有实例或实例未加载时返回 null）。
+         *
+         * 返回非 null 时调用方就不必再自己读 userdb——这是「复用裁剪快照」的入口。
+         */
+        fun protectionSnapshotOrNull(): Set<String>? =
+            active?.takeIf { it.isLoaded }?.protectionForRead()
 
         /** 给定词表上限时的搭配上限（设置页展示与实际裁剪共用同一算式）。 */
         fun bigramCapFor(maxWords: Int): Int = maxWords * BIGRAMS_PER_WORD
@@ -223,6 +314,42 @@ class WordLearningStore(
         private set
 
     /**
+     * 受保护词提供者（用户词库里的词）。
+     *
+     * 返回 null 表示「现在读不出来」（引擎未就绪等），此时词表本轮不裁剪——宁可暂时
+     * 超出上限，也不能把用户自己加的词当冷词清掉。未注入（null）时按无保护处理。
+     */
+    @Volatile
+    var protectedWordsProvider: (() -> Set<String>?)? = null
+
+    /**
+     * 上一次读到的受保护词快照（锁外刷新，裁剪时直接读）。
+     *
+     * 读 userdb 要走 JNI 遍历，绝不能放在 [lock] 里：那个锁同时守着按键热路径的词频/
+     * 搭配查询，一次几百毫秒的遍历会让整段打字卡住。null 表示「这轮没读到」。
+     */
+    @Volatile
+    private var protectedSnapshot: Set<String>? = null
+
+    /** 在锁外刷新受保护词快照（IO 线程调用；引擎未就绪时保持 null）。 */
+    private fun refreshProtection() {
+        protectedSnapshot = protectedWordsProvider?.invoke()
+    }
+
+    /**
+     * 读受保护词集合，优先复用裁剪时算出的那份快照。
+     *
+     * 设置页也要这份集合来算「其中 N 条固定」；若每次都重新遍历 userdb，打开学习页
+     * 就要多付一次 JNI。这里先看快照，没有（本次进程还没落过盘）才现读一次并填上，
+     * 之后裁剪直接复用，一次读取两处受益。
+     */
+    fun protectionForRead(): Set<String> {
+        val provider = protectedWordsProvider ?: return emptySet()
+        protectedSnapshot?.let { return it }
+        return (provider() ?: emptySet()).also { protectedSnapshot = it }
+    }
+
+    /**
      * 调整词表上限并立即按新上限裁剪一次。
      *
      * 调小上限时不能等到下一次落盘才裁——那之前内存里仍是旧规模，设置页显示的数字
@@ -231,16 +358,22 @@ class WordLearningStore(
     fun setMaxWords(value: Int) {
         val target = value.coerceIn(MIN_MAX_WORDS, MAX_MAX_WORDS)
         if (target == maxWords) return
-        var pruned = false
-        synchronized(lock) {
-            maxWords = target
-            pruned = pruneLocked()
-            if (pruned) dirty = true
+        maxWords = target
+        val applyPrune = {
+            refreshProtection()
+            val pruned = synchronized(lock) {
+                val p = pruneLocked()
+                if (p) dirty = true
+                p
+            }
+            if (pruned) {
+                statVersion++
+                scheduleSave()
+            }
         }
-        if (pruned) {
-            statVersion++
-            scheduleSave()
-        }
+        // 设置页在主线程调这里：读 userdb 的 JNI 遍历必须挪到 IO，否则会卡住这一帧
+        val s = scope
+        if (s == null) applyPrune() else s.launch(Dispatchers.IO) { applyPrune() }
     }
 
     /**
@@ -325,6 +458,25 @@ class WordLearningStore(
             scheduleSave()
         }
         return recorded
+    }
+
+    /** [candidates] 里已经在学习库中的词。 */
+    fun learnedWordsIn(candidates: Set<String>): Set<String> = synchronized(lock) {
+        if (candidates.isEmpty()) return emptySet()
+        val hit = HashSet<String>()
+        candidates.forEach { if (words.containsKey(it)) hit.add(it) }
+        hit
+    }
+
+    /** 最近 [since]（毫秒时间戳）之后还被用过的词条数。 */
+    fun recentActiveCount(since: Long): Int = synchronized(lock) {
+        words.values.count { it.lastUsedMs >= since }
+    }
+
+    /** 当前内存态里与 [protection] 重合的词条数（用户词库词条）。 */
+    fun protectedCount(protection: Set<String>): Int = synchronized(lock) {
+        if (protection.isEmpty()) return 0
+        words.keys.count { it in protection }
     }
 
     /** 当前实例的学习规模（词条数 + 搭配条数）。 */
@@ -503,11 +655,14 @@ class WordLearningStore(
      */
     private fun saveNow(requestedEpoch: Long) {
         val dir = directory ?: return
+        // 裁剪要用受保护词集合：先在锁外读好（JNI），别让按键热路径陪着等
+        refreshProtection()
         val payload = synchronized(lock) {
             if (requestedEpoch != epoch) return
             if (!dirty) return
             dirty = false
-            prune()
+            // 已在锁外 refreshProtection()，这里只做内存裁剪（不能调 prune()，那会重新走 JNI）
+            pruneLocked()
             buildSnapshot()
         }
         // 同一时刻只允许一个写手：tmp 是固定文件名，并发写会让两条快照交错落盘。
@@ -569,6 +724,7 @@ class WordLearningStore(
      * 的词先留下；被淘汰的条数累计到 [trimmedTotal]，供设置页展示。
      */
     internal fun prune() {
+        refreshProtection()
         pruneLocked()
     }
 
@@ -583,14 +739,37 @@ class WordLearningStore(
         if (words.size > cap) {
             val now = System.currentTimeMillis()
             val keepCount = (cap * TRIM_KEEP_RATIO).toInt().coerceAtLeast(1)
-            val keep = words.entries
-                .sortedByDescending { pruneScore(it.value, now) }
-                .take(keepCount)
-                .associate { it.key to it.value }
-            trimmedTotal += words.size - keep.size
-            words.clear()
-            words.putAll(keep)
-            changed = true
+            // 用户词库里的词先保住；读不到（null）就整轮不裁词。
+            val hasProtection = protectedWordsProvider != null
+            val protected = if (hasProtection) protectedSnapshot else emptySet()
+            if (protected == null) {
+                // 引擎未就绪：跳过词表裁剪，等下一次落盘再试
+            } else {
+                val keep = LinkedHashMap<String, MutableStat>(keepCount + protected.size)
+                if (protected.isEmpty()) {
+                    words.entries
+                        .sortedByDescending { pruneScore(it.value, now) }
+                        .take(keepCount)
+                        .forEach { keep[it.key] = it.value }
+                } else {
+                    // 1) 受保护词无条件保留（不受预算限制：用户手动加的词不该被算法裁掉）
+                    for ((word, stat) in words) {
+                        if (word in protected) keep[word] = stat
+                    }
+                    // 2) 其余按冷热分补足到 keepCount（预算里已扣掉保护词占位）
+                    val budget = (keepCount - keep.size).coerceAtLeast(0)
+                    words.entries
+                        .asSequence()
+                        .filter { it.key !in protected }
+                        .sortedByDescending { pruneScore(it.value, now) }
+                        .take(budget)
+                        .forEach { keep[it.key] = it.value }
+                }
+                trimmedTotal += words.size - keep.size
+                words.clear()
+                words.putAll(keep)
+                changed = true
+            }
         }
         val bigramCap = bigramCapFor(cap)
         val total = bigrams.values.sumOf { it.size }

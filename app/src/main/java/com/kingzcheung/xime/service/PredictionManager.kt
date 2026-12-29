@@ -12,6 +12,7 @@ import com.kingzcheung.xime.learning.LearningLookup
 import com.kingzcheung.xime.learning.LearningProfile
 import com.kingzcheung.xime.learning.WordLearningStore
 import com.kingzcheung.xime.settings.SettingsPreferences
+import com.kingzcheung.xime.settings.UserDictProtection
 import com.kingzcheung.xime.util.FileLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +73,16 @@ class PredictionManager(
             store.saveIdleMs = effectiveSaveIdleMs()
             // 词表上限同样来自设置页：懒加载时读一次，之后由设置页实时推送（applyMaxWordsToActive）
             runCatching { store.setMaxWords(SettingsPreferences.getLearningMaxWords(context)) }
+            // 用户词库里的词不参与冷词淘汰；引擎未就绪时返回 null，学习库会跳过本轮裁剪
+            store.protectedWordsProvider = {
+                if (runCatching { SettingsPreferences.isUserDictProtectionEnabled(context) }
+                        .getOrDefault(true)
+                ) {
+                    UserDictProtection.wordsOrNull(context)
+                } else {
+                    emptySet()
+                }
+            }
             registerPowerSaveListener()
         }
     }

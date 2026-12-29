@@ -114,6 +114,8 @@ object UserDictIoManager {
             temp.writeText(text, Charsets.UTF_8)
             val count = RimeEngine.getInstance().importUserDict(dictName, temp.absolutePath)
             if (count < 0) throw IOException(tr(R.string.s_daorushibai_yinqingjujuelezheg_d34a6))
+            // 词库变了，学习库裁剪用的「受保护词」集合要重新读
+            UserDictProtection.invalidate()
             count
         } finally {
             temp.delete()
@@ -205,6 +207,7 @@ object UserDictIoManager {
                 temp.writeText(text, Charsets.UTF_8)
                 val count = RimeEngine.getInstance().importUserDict(dictName, temp.absolutePath)
                 if (count <= 0) throw IOException(tr(R.string.s_xierushibai_yinqingmeiyoujiesh_be409))
+                UserDictProtection.invalidate()
                 count
             } finally {
                 temp.delete()

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.twotone.Archive
@@ -69,13 +68,16 @@ import com.kingzcheung.xime.viewmodel.StorageSpaceViewModel
 /**
  * 存储空间（设置 → 关于 → 存储空间）：分类统计数据目录占用。
  *
- * 顶部卡片展示的是「可清理占用」——只有能就地清掉的类目才计入合计，方案与词库、
- * 其他数据（含数据库文件）不进这个数；卡片里再给「一键清理」按顺序清掉所有可清理项。
+ * 顶部卡片展示的是「可清理占用」——只有能就地清掉的类目才计入合计；卡片里再给
+ * 「一键清理」按顺序清掉所有可清理项。不参与一键清理的类目压在页面最下方：学习记录
+ * 可逐项清理，方案与词库只读展示并可跳转词库页；其他数据不出行，只在「不可清理占用」
+ * 那一行里体现体积。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorageSpaceScreen(
     onBack: () -> Unit,
+    onOpenDictionary: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val viewModel: StorageSpaceViewModel = viewModel()
@@ -194,6 +196,8 @@ fun StorageSpaceScreen(
                             }
                         } else {
                             val clearable = StorageStats.clearableSize(list)
+                            // 没有清理动作的类目合计（方案词库 + 其他数据）
+                            val unclearableSize = list.filter { !it.clearable }.sumOf { it.sizeBytes }
                             // 一键清理放卡片右侧：左侧是数字与说明，右侧是唯一动作
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -212,6 +216,19 @@ fun StorageSpaceScreen(
                                         fontSize = 12.sp,
                                         color = settingsSecondaryColor()
                                     )
+                                    // 明细加起来会比「共占」小：差额是方案词库、其他数据这类
+                                    // 没有清理动作的类目，单独点明才不会让人以为数字算错了
+                                    if (unclearableSize > 0) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = tr(
+                                                R.string.s_bukeqingli_zhanyong,
+                                                Formatter.formatFileSize(context, unclearableSize)
+                                            ),
+                                            fontSize = 12.sp,
+                                            color = settingsSecondaryColor()
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = tr(R.string.s_keqinglizhanyong_shuoming),
@@ -250,67 +267,41 @@ fun StorageSpaceScreen(
                 }
             }
             if (list != null) {
-                itemsIndexed(list) { index, category ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                    ) {
-                        Column {
-                            if (index > 0) {
-                                SettingsRowDivider(startPadding = 52.dp)
+                // 分区：参与一键清理的在上，只能逐项清理的压在页面最下方——两者规则不同，
+                // 混在一张卡里用户会以为「一键清理」也会动到学习记录。
+                // 不可清理的类目（方案与词库、其他数据）不进入列表：它们没有可执行动作，
+                // 列出来只会让人反复点；其体积仍计入上方的「本地数据共占」合计。
+                val clearable = list.filter { it.clearAllEligible }
+                // 底部区：不参与一键清理的全部类目。学习记录可逐项清理，
+                // 方案与词库只读展示（点进去看词库），比彻底隐藏有用得多
+                val manualOnly = list.filter { !it.clearAllEligible }
+
+                if (clearable.isNotEmpty()) {
+                    item { SectionLabel(tr(R.string.s_keqingli_fenqu)) }
+                    item {
+                        StorageCategoryCard(
+                            categories = clearable,
+                            cleaningId = cleaningId,
+                            onClear = { pendingClear = it }
+                        )
+                    }
+                }
+                if (manualOnly.isNotEmpty()) {
+                    item {
+                        SectionLabel(
+                            text = tr(R.string.s_buzaiyijian_qingli),
+                            subtitle = tr(R.string.s_buzaiyijian_qingli_shuoming)
+                        )
+                    }
+                    item {
+                        StorageCategoryCard(
+                            categories = manualOnly,
+                            cleaningId = cleaningId,
+                            onClear = { pendingClear = it },
+                            onOpenCategory = { category ->
+                                if (category.id == StorageStats.ID_SCHEMAS) onOpenDictionary()
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = categoryIcon(category.id),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = category.title,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = category.description,
-                                        fontSize = 12.sp,
-                                        color = settingsSecondaryColor(),
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = Formatter.formatFileSize(context, category.sizeBytes),
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                if (category.clearable) {
-                                    TextButton(
-                                        enabled = cleaningId == null,
-                                        onClick = { pendingClear = category }
-                                    ) {
-                                        if (cleaningId == category.id) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                        } else {
-                                            Text(tr(R.string.s_qingli_2))
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
                 }
             }
@@ -348,4 +339,107 @@ private fun clearConfirmText(id: String): String = when (id) {
     StorageStats.ID_CACHE ->
         tr(R.string.s_jiangshanchutupianyulinshiwenj_f20ba)
     else -> tr(R.string.s_quedingqinglima)
+}
+
+/** 分组小标题：可带一句说明，避免在列表里堆说明文字。 */
+@Composable
+private fun SectionLabel(text: String, subtitle: String? = null) {
+    Column(modifier = Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp)) {
+        Text(
+            text = text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = settingsSecondaryColor()
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = settingsSecondaryColor(),
+                lineHeight = 16.sp
+            )
+        }
+    }
+}
+
+/** 一组类目：同一张卡里逐行列出，行间用缩进分割线（两类分区共用）。 */
+@Composable
+private fun StorageCategoryCard(
+    categories: List<StorageStats.Category>,
+    cleaningId: String?,
+    onClear: (StorageStats.Category) -> Unit,
+    /** 只读行（没有清理动作）被点击时回调，null 表示整卡不带跳转。 */
+    onOpenCategory: ((StorageStats.Category) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column {
+            categories.forEachIndexed { index, category ->
+                if (index > 0) {
+                    SettingsRowDivider(startPadding = 52.dp)
+                }
+                val openable = onOpenCategory != null && !category.clearable
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (openable) {
+                                Modifier.clickable { onOpenCategory?.invoke(category) }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = categoryIcon(category.id),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = category.title,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = category.description,
+                            fontSize = 12.sp,
+                            color = settingsSecondaryColor(),
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = Formatter.formatFileSize(context, category.sizeBytes),
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (category.clearable) {
+                        TextButton(
+                            enabled = cleaningId == null,
+                            onClick = { onClear(category) }
+                        ) {
+                            if (cleaningId == category.id) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text(tr(R.string.s_qingli_2))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
