@@ -30,9 +30,18 @@ class WordLearningStore(
          * 5000 条已经远超「一个人常用词」的量级（常用两字词三千上下），再往上存的基本
          * 是只出现过一两次的冷词，占着内存和文件却几乎不影响候选排序。超过上限时按
          * 「次数 × 最近使用」淘汰尾部 10%，留 10% 滞回避免每次落盘都全量排序。
+         *
+         * 上限现在可由用户在「设置 → 输入学习 → 词表上限」调整（[MIN_MAX_WORDS] 夹取），
+         * 这里只提供默认值与取值范围。
          */
-        private const val MAX_WORDS = 5000
-        private const val TRIM_WORDS = 4500
+        const val DEFAULT_MAX_WORDS = 5000
+
+        /** 词表上限可调范围：低于 1000 条会频繁裁剪，高于 5 万条带来的内存/写盘收益不成正比。 */
+        const val MIN_MAX_WORDS = 1000
+        const val MAX_MAX_WORDS = 50000
+
+        /** 裁剪后保留比例（相对上限），其余作为滞回余量。 */
+        private const val TRIM_KEEP_RATIO = 0.9f
 
         /**
          * 「立即保存」档的合并窗口（毫秒）。
@@ -109,6 +118,18 @@ class WordLearningStore(
             return true
         }
 
+        /**
+         * 把新的词表上限应用到进程内活跃实例（设置页调用，可在任意线程）。
+         *
+         * 服务没启动时只需写偏好，下次创建实例时自然带上；这里返回是否立即生效，
+         * 便于设置页在「已生效 / 下次启动生效」之间给不同的提示。
+         */
+        fun applyMaxWordsToActive(value: Int): Boolean {
+            val store = active?.takeIf { it.isLoaded } ?: return false
+            store.setMaxWords(value)
+            return true
+        }
+
         /** 清除全部学习数据：内存态 + 磁盘文件（设置页调用，可在任意线程）。 */
         fun clearAll(directory: File?) {
             active?.clear()
@@ -160,6 +181,37 @@ class WordLearningStore(
     /** 落盘空闲间隔（毫秒），由设置页控制；<=0 表示每次记词后立刻写。 */
     @Volatile
     var saveIdleMs: Long = DEFAULT_SAVE_IDLE_MS
+
+    /**
+     * 词表上限（条），由设置页控制，默认 [DEFAULT_MAX_WORDS]。
+     *
+     * 只影响「学多少词」：超过上限时按「次数 × 最近使用」裁到上限的 90%。
+     * 搭配表上限固定，不随此项变化。
+     */
+    @Volatile
+    var maxWords: Int = DEFAULT_MAX_WORDS
+        private set
+
+    /**
+     * 调整词表上限并立即按新上限裁剪一次。
+     *
+     * 调小上限时不能等到下一次落盘才裁——那之前内存里仍是旧规模，设置页显示的数字
+     * 也对不上。裁剪后标记 dirty，交给正常防抖落盘把结果写下去。
+     */
+    fun setMaxWords(value: Int) {
+        val target = value.coerceIn(MIN_MAX_WORDS, MAX_MAX_WORDS)
+        if (target == maxWords) return
+        var pruned = false
+        synchronized(lock) {
+            maxWords = target
+            pruned = pruneLocked()
+            if (pruned) dirty = true
+        }
+        if (pruned) {
+            statVersion++
+            scheduleSave()
+        }
+    }
 
     /**
      * 学习数据版本号：任何一次增删改都自增。
@@ -479,15 +531,28 @@ class WordLearningStore(
      * 的词先留下；被淘汰的条数累计到 [trimmedTotal]，供设置页展示。
      */
     internal fun prune() {
-        if (words.size > MAX_WORDS) {
+        pruneLocked()
+    }
+
+    /**
+     * [prune] 的实现，调用方必须已持有 [lock]。
+     *
+     * @return 是否真的裁掉了词（调小上限时用来决定要不要标记 dirty / 触发落盘）
+     */
+    private fun pruneLocked(): Boolean {
+        var changed = false
+        val cap = maxWords
+        if (words.size > cap) {
             val now = System.currentTimeMillis()
+            val keepCount = (cap * TRIM_KEEP_RATIO).toInt().coerceAtLeast(1)
             val keep = words.entries
                 .sortedByDescending { pruneScore(it.value, now) }
-                .take(TRIM_WORDS)
+                .take(keepCount)
                 .associate { it.key to it.value }
             trimmedTotal += words.size - keep.size
             words.clear()
             words.putAll(keep)
+            changed = true
         }
         val total = bigrams.values.sumOf { it.size }
         if (total > MAX_BIGRAMS) {
@@ -500,6 +565,8 @@ class WordLearningStore(
             pairs.take(TRIM_BIGRAMS).forEach { (prev, next, count) ->
                 bigrams.getOrPut(prev) { HashMap() }[next] = count
             }
+            changed = true
         }
+        return changed
     }
 }

@@ -35,6 +35,8 @@ object SettingsPreferences {
     /** 自动记词强度档位（conservative/balanced/aggressive），默认均衡。 */
     private const val KEY_LEARNING_PROFILE = "learning_profile"
     private const val KEY_LEARNING_SAVE_IDLE_SEC = "learning_save_idle_sec"
+    /** 学习词表上限（条），0 / 缺省表示用 WordLearningStore 默认值。 */
+    private const val KEY_LEARNING_MAX_WORDS = "learning_max_words"
 
     /** 学习库落盘默认空闲间隔（秒），与 [com.kingzcheung.xime.learning.WordLearningStore.DEFAULT_SAVE_IDLE_MS] 对齐。 */
     const val DEFAULT_LEARNING_SAVE_IDLE_SEC = 30
@@ -440,6 +442,30 @@ object SettingsPreferences {
 
     fun setLearningSaveIdleSec(context: Context, seconds: Int) {
         getPrefs(context).edit().putInt(KEY_LEARNING_SAVE_IDLE_SEC, seconds.coerceIn(0, 300)).apply()
+    }
+
+    /**
+     * 学习词表上限（条），默认 [com.kingzcheung.xime.learning.WordLearningStore.DEFAULT_MAX_WORDS]。
+     *
+     * 与 `WordLearningStore` 的夹取范围一致：1000–50000。只影响词条数，搭配表上限固定。
+     */
+    fun getLearningMaxWords(context: Context): Int =
+        getPrefs(context).getInt(
+            KEY_LEARNING_MAX_WORDS,
+            com.kingzcheung.xime.learning.WordLearningStore.DEFAULT_MAX_WORDS
+        ).coerceIn(
+            com.kingzcheung.xime.learning.WordLearningStore.MIN_MAX_WORDS,
+            com.kingzcheung.xime.learning.WordLearningStore.MAX_MAX_WORDS
+        )
+
+    fun setLearningMaxWords(context: Context, words: Int) {
+        getPrefs(context).edit().putInt(
+            KEY_LEARNING_MAX_WORDS,
+            words.coerceIn(
+                com.kingzcheung.xime.learning.WordLearningStore.MIN_MAX_WORDS,
+                com.kingzcheung.xime.learning.WordLearningStore.MAX_MAX_WORDS
+            )
+        ).apply()
     }
 
     fun setLearningProfile(

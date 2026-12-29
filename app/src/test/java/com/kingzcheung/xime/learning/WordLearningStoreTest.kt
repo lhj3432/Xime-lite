@@ -117,6 +117,38 @@ class WordLearningStoreTest {
     }
 
     @Test
+    fun `调小词表上限立即按新上限裁剪`() {
+        val s = WordLearningStore(directory = null)
+        fillWords(s, 1200)
+        assertEquals(1200, s.stats().words)
+
+        s.setMaxWords(1000)
+
+        assertEquals(1000, s.maxWords)
+        assertEquals("按上限的 90% 保留", 900, s.stats().words)
+        assertEquals("多出来的 300 条算淘汰", 300, s.stats().trimmed)
+    }
+
+    @Test
+    fun `词表上限超出范围时夹到边界`() {
+        val s = WordLearningStore(directory = null)
+        s.setMaxWords(10)
+        assertEquals(WordLearningStore.MIN_MAX_WORDS, s.maxWords)
+        s.setMaxWords(999_999)
+        assertEquals(WordLearningStore.MAX_MAX_WORDS, s.maxWords)
+    }
+
+    @Test
+    fun `放宽上限后不再按旧上限裁剪`() {
+        val s = WordLearningStore(directory = null)
+        s.setMaxWords(3000)
+        fillWords(s, 1200)
+        s.prune()
+        assertEquals("上限 3000 时 1200 条不该被裁", 1200, s.stats().words)
+        assertEquals(0, s.stats().trimmed)
+    }
+
+    @Test
     fun `淘汰计数随快照落盘并能在下次启动读回`() {
         val dir = java.nio.file.Files.createTempDirectory("xime-learning").toFile()
         try {

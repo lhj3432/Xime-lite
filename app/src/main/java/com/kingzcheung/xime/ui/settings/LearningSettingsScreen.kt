@@ -5,6 +5,7 @@ import com.kingzcheung.xime.R
 import com.kingzcheung.xime.i18n.tr
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.kingzcheung.xime.learning.LearningProfile
 import com.kingzcheung.xime.learning.WordLearningStore
@@ -107,6 +110,28 @@ fun LearningSettingsContent(onBack: () -> Unit) {
     var saveIdleSec by remember {
         mutableIntStateOf(runCatching { SettingsPreferences.getLearningSaveIdleSec(context) }
             .getOrDefault(SettingsPreferences.DEFAULT_LEARNING_SAVE_IDLE_SEC))
+    }
+    var maxWords by remember {
+        mutableIntStateOf(
+            runCatching { SettingsPreferences.getLearningMaxWords(context) }
+                .getOrDefault(WordLearningStore.DEFAULT_MAX_WORDS)
+        )
+    }
+    var showMaxWordsDialog by remember { mutableStateOf(false) }
+    var maxWordsDraft by remember { mutableStateOf("") }
+
+    // 写偏好 + 立即推给运行中的输入法（会顺带按新上限裁剪），统计随即重算，界面数字与上限同步
+    val applyMaxWords: (Int) -> Unit = { raw ->
+        val target = raw.coerceIn(WordLearningStore.MIN_MAX_WORDS, WordLearningStore.MAX_MAX_WORDS)
+        maxWords = target
+        runCatching { SettingsPreferences.setLearningMaxWords(context, target) }
+        val live = runCatching { WordLearningStore.applyMaxWordsToActive(target) }
+            .getOrDefault(false)
+        stats = null
+        statsToken++
+        if (!live) {
+            Toast.makeText(context, tr(R.string.s_cibiao_xiacishengxiao), Toast.LENGTH_SHORT).show()
+        }
     }
     val statsSnapshot = stats ?: WordLearningStore.Stats(0, 0)
 
@@ -219,6 +244,46 @@ fun LearningSettingsContent(onBack: () -> Unit) {
             }
 
             item {
+                SettingsSection(title = tr(R.string.s_cibiaoshangxian), content = {
+                    Text(
+                        text = tr(R.string.s_cibiao_dangqian, statsSnapshot.words, maxWords),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = tr(R.string.s_cibiaoshangxian_jianjie),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    MAX_WORD_OPTIONS.forEach { option ->
+                        LearningProfileOptionRow(
+                            title = maxWordsTitle(option),
+                            subtitle = maxWordsSubtitle(option),
+                            selected = maxWords == option,
+                            onClick = { applyMaxWords(option) }
+                        )
+                        SettingsRowDivider()
+                    }
+                    // 自定义优先：预设之外允许输入任意条数，范围与学习库夹取保持一致
+                    LearningProfileOptionRow(
+                        title = tr(R.string.s_cibiao_zidingyi),
+                        subtitle = if (maxWords in MAX_WORD_OPTIONS) {
+                            tr(R.string.s_cibiao_zidingyi_shuoming)
+                        } else {
+                            tr(R.string.s_cibiao_tiao, maxWords)
+                        },
+                        selected = maxWords !in MAX_WORD_OPTIONS,
+                        onClick = {
+                            maxWordsDraft = maxWords.toString()
+                            showMaxWordsDialog = true
+                        }
+                    )
+                })
+            }
+
+            item {
                 SettingsSection(title = tr(R.string.s_xuexishuju), content = {
                     // 换设备或想回到默认排序时用：清掉词频与搭配，键盘在跑也一并清内存
                     Row(
@@ -251,7 +316,8 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                                 Text(
                                     text = tr(
                                         R.string.s_yitaotai_tongji,
-                                        statsSnapshot.trimmed
+                                        statsSnapshot.trimmed,
+                                        maxWords
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -262,6 +328,48 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                 })
             }
         }
+    }
+
+    if (showMaxWordsDialog) {
+        AlertDialog(
+            onDismissRequest = { showMaxWordsDialog = false },
+            title = { Text(tr(R.string.s_cibiaoshangxian)) },
+            text = {
+                OutlinedTextField(
+                    value = maxWordsDraft,
+                    onValueChange = { input ->
+                        maxWordsDraft = input.filter { it.isDigit() }.take(5)
+                    },
+                    singleLine = true,
+                    label = { Text(tr(R.string.s_cibiao_shuru_tishi)) },
+                    supportingText = { Text(tr(R.string.s_cibiao_fanwei_tishi)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val value = maxWordsDraft.toIntOrNull()
+                    if (value == null ||
+                        value < WordLearningStore.MIN_MAX_WORDS ||
+                        value > WordLearningStore.MAX_MAX_WORDS
+                    ) {
+                        Toast.makeText(context, tr(R.string.s_cibiao_fanwei_tishi), Toast.LENGTH_SHORT)
+                            .show()
+                    } else {
+                        showMaxWordsDialog = false
+                        applyMaxWords(value)
+                    }
+                }) {
+                    Text(tr(R.string.s_queding))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMaxWordsDialog = false }) {
+                    Text(tr(R.string.s_quxiao))
+                }
+            }
+        )
     }
 
     // 二次确认：学习数据是不可逆的本地积累，误触一次等于把几个月的候选排序养成都清了。
@@ -371,6 +479,23 @@ private fun LearningSwitchRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+/** 词表上限预设（条）：覆盖「够用 / 默认 / 专业 / 大词量」四档，超出范围用自定义。 */
+private val MAX_WORD_OPTIONS = listOf(3000, 5000, 10000, 20000)
+
+private fun maxWordsTitle(words: Int): String = when (words) {
+    3000 -> tr(R.string.s_cibiao_3000)
+    10000 -> tr(R.string.s_cibiao_10000)
+    20000 -> tr(R.string.s_cibiao_20000)
+    else -> tr(R.string.s_cibiao_5000)
+}
+
+private fun maxWordsSubtitle(words: Int): String = when (words) {
+    3000 -> tr(R.string.s_cibiao_3000_shuoming)
+    10000 -> tr(R.string.s_cibiao_10000_shuoming)
+    20000 -> tr(R.string.s_cibiao_20000_shuoming)
+    else -> tr(R.string.s_cibiao_5000_shuoming)
 }
 
 /** 「保存时机」可选项（秒）。0 = 立即保存。 */

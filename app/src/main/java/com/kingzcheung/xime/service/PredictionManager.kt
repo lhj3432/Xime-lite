@@ -70,6 +70,8 @@ class PredictionManager(
             scope = serviceScope,
         ).also { store ->
             store.saveIdleMs = effectiveSaveIdleMs()
+            // 词表上限同样来自设置页：懒加载时读一次，之后由设置页实时推送（applyMaxWordsToActive）
+            runCatching { store.setMaxWords(SettingsPreferences.getLearningMaxWords(context)) }
             registerPowerSaveListener()
         }
     }

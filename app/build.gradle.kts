@@ -52,8 +52,8 @@ android {
         applicationId = "com.shurufa.ximelite"
         minSdk = 28
         targetSdk = 37
-        versionCode = 20270105
-        versionName = "3.9.6"
+        versionCode = 20270106
+        versionName = "3.9.7"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
