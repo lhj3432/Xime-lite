@@ -2,6 +2,8 @@ package com.kingzcheung.xime.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,12 +49,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,7 +64,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.i18n.tr
 import com.kingzcheung.xime.dictionary.ImportedDictManager
+import com.kingzcheung.xime.learning.WordLearningStore
 import com.kingzcheung.xime.viewmodel.ImportedDictUiItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import com.kingzcheung.xime.viewmodel.ImportedDictViewModel
 
 /**
@@ -77,13 +86,21 @@ fun ImportedDictContent(onBack: () -> Unit) {
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingDelete by remember { mutableStateOf<ImportedDictUiItem?>(null) }
     var pendingImport by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingLearning by remember { mutableStateOf<LearningSnapshot?>(null) }
     var pendingRebind by remember { mutableStateOf<ImportedDictUiItem?>(null) }
     var showMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
+    // 选中的文件先判类型：是「备份词库」导出的学习记录就转去合并，不当词库硬导
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) pendingImport = uri
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val snapshot = withContext(Dispatchers.IO) { readLearningSnapshot(context, uri) }
+            if (snapshot != null) pendingLearning = snapshot else pendingImport = uri
+        }
     }
 
     LaunchedEffect(uiState.message) {
@@ -184,6 +201,59 @@ fun ImportedDictContent(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    pendingLearning?.let { snapshot ->
+        AlertDialog(
+            onDismissRequest = { pendingLearning = null },
+            title = { Text(tr(R.string.s_xuexijilu_daoru)) },
+            text = {
+                Text(
+                    tr(
+                        R.string.s_xuexijilu_daoru_shuoming,
+                        snapshot.words,
+                        snapshot.bigrams,
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingLearning = null
+                        scope.launch {
+                            val learningDir = File(context.filesDir, "learning")
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    WordLearningStore.importSnapshot(learningDir, snapshot.text)
+                                }
+                            }
+                            val message = result.fold(
+                                onSuccess = { imported ->
+                                    if (imported.merged) {
+                                        tr(
+                                            R.string.s_xuexijilu_daoru_wancheng,
+                                            imported.fileWords,
+                                            imported.fileBigrams,
+                                        )
+                                    } else {
+                                        tr(R.string.s_xuexijilu_daoru_wuxinzeng)
+                                    }
+                                },
+                                onFailure = { tr(R.string.s_xuexijilu_daoru_shibai) },
+                            )
+                            snackbarHostState.showSnackbar(message)
+                        }
+                    }
+                ) {
+                    Text(tr(R.string.s_queding))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingLearning = null }) {
+                    Text(tr(R.string.s_quxiao))
+                }
+            },
+        )
     }
 
     pendingImport?.let { uri ->
@@ -448,4 +518,42 @@ private fun SchemePickerDialog(
             }
         },
     )
+}
+
+/** 一次导入读取的上限：满量学习库约 2–3 MB，超过 8 MB 基本不可能是学习记录。 */
+private const val LEARNING_SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024
+
+/** 「备份词库」导出文件头里的标识，用来和普通词表区分。 */
+private const val LEARNING_HEADER_MARK = "Xime 本地学习记录"
+
+/** 选中文件里读出来的学习记录（数量用于确认弹窗）。 */
+private data class LearningSnapshot(val words: Int, val bigrams: Int, val text: String)
+
+/**
+ * 判断选中的文件是不是学习记录，是则整份读出来。
+ *
+ * 只认两种证据：导出文件里的注释头，或前几行就是 `W<TAB>` / `B<TAB>` 行。
+ * 其他文件一律交回词库导入，避免普通词表被误判成学习记录。
+ */
+private fun readLearningSnapshot(context: Context, uri: Uri): LearningSnapshot? {
+    val text = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val buffer = ByteArray(LEARNING_SNAPSHOT_MAX_BYTES)
+            var read = 0
+            while (read < buffer.size) {
+                val n = stream.read(buffer, read, buffer.size - read)
+                if (n <= 0) break
+                read += n
+            }
+            if (read == 0) null else String(buffer, 0, read, Charsets.UTF_8)
+        }
+    }.getOrNull() ?: return null
+
+    val head = text.lineSequence().take(6).toList()
+    val looksLearning = head.any { it.contains(LEARNING_HEADER_MARK) } ||
+        head.any { it.startsWith("W\t") || it.startsWith("B\t") }
+    if (!looksLearning) return null
+    val stats = WordLearningStore.countSnapshot(text)
+    if (stats.words == 0 && stats.bigrams == 0) return null
+    return LearningSnapshot(stats.words, stats.bigrams, text)
 }

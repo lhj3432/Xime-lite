@@ -8,6 +8,9 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 
+/** 一次合并带来的增量（新增条数与是否有任何变化）。 */
+internal data class MergeDelta(val addedWords: Int, val addedBigrams: Int, val changed: Boolean)
+
 /**
  * 本地学习库：词权重（含最近使用时间）+ 二元组搭配，内存为准、落盘异步。
  *
@@ -53,13 +56,16 @@ class WordLearningStore(
         const val IMMEDIATE_COALESCE_MS = 800L
 
         /**
-         * 搭配上限 = 词表上限 × 该系数。
+         * 搭配上限 = 词表上限 × 系数，默认 8。
          *
-         * 一个人平均每个词后面跟 8 个不同搭配已属高水平（多数词只有 2–3 个），
-         * 固定 4 万条在词表调到 2 万时明显偏少、调到 3 千时又白占内存；跟着词表走，
-         * 用户调多大都自洽。
+         * 一个人平均每个词后面跟 8 个不同搭配已属高水平（多数词只有 2–3 个）。
+         * 系数可由用户在「输入学习 → 搭配上限」调整，重排/联想的信号强弱随之变化。
          */
-        const val BIGRAMS_PER_WORD = 8
+        const val DEFAULT_BIGRAMS_PER_WORD = 8
+
+        /** 系数可调范围：低于 2 会把正常搭配也淘汰掉，高于 32 基本等于不设上限。 */
+        const val MIN_BIGRAMS_PER_WORD = 2
+        const val MAX_BIGRAMS_PER_WORD = 32
 
         /** 搭配裁剪水位（相对上限），与词表的 90% 同理留滞回。 */
         private const val BIGRAM_TRIM_KEEP_RATIO = 0.9f
@@ -223,6 +229,13 @@ class WordLearningStore(
             return true
         }
 
+        /** 同上，把新的搭配系数推给活跃实例。 */
+        fun applyBigramsPerWordToActive(value: Int): Boolean {
+            val store = active?.takeIf { it.isLoaded } ?: return false
+            store.setBigramsPerWord(value)
+            return true
+        }
+
         /**
          * 进程内实例已有的受保护词快照（没有实例或实例未加载时返回 null）。
          *
@@ -231,8 +244,11 @@ class WordLearningStore(
         fun protectionSnapshotOrNull(): Set<String>? =
             active?.takeIf { it.isLoaded }?.protectionForRead()
 
-        /** 给定词表上限时的搭配上限（设置页展示与实际裁剪共用同一算式）。 */
-        fun bigramCapFor(maxWords: Int): Int = maxWords * BIGRAMS_PER_WORD
+        /** 给定词表上限与系数时的搭配上限（设置页展示与实际裁剪共用同一算式）。 */
+        fun bigramCapFor(
+            maxWords: Int,
+            perWord: Int = DEFAULT_BIGRAMS_PER_WORD,
+        ): Int = maxWords * perWord.coerceIn(MIN_BIGRAMS_PER_WORD, MAX_BIGRAMS_PER_WORD)
 
         /**
          * 导出学习库快照文本（「备份词库」里附带导出，设置页不需要单独入口）。
@@ -249,6 +265,171 @@ class WordLearningStore(
             val file = directory?.let { File(it, FILE_NAME) } ?: return null
             if (!file.isFile) return null
             return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()?.ifBlank { null }
+        }
+
+        /** 导入学习库的结果：文件里的条数 + 本机是否真的有变化。 */
+        data class ImportResult(val fileWords: Int, val fileBigrams: Int, val merged: Boolean)
+
+        /** 一段学习库文本解析后的内容（加载 / 导入 / 文件合并共用）。 */
+        internal class ParsedSnapshot {
+            val counts = HashMap<String, Float>(512)
+            val lastUsed = HashMap<String, Long>(512)
+            val bigrams = HashMap<String, HashMap<String, Int>>(512)
+            var trimmed = 0
+
+            val wordCount: Int get() = counts.size
+            val bigramCount: Int get() = bigrams.values.sumOf { it.size }
+
+            /** 序列化回学习库文本（与落盘格式一致）。 */
+            fun toText(): String = buildString {
+                for ((word, count) in counts) {
+                    appendWordLine(this, word, count, lastUsed[word] ?: 0L)
+                }
+                for ((prev, row) in bigrams) {
+                    for ((next, count) in row) appendBigramLine(this, prev, next, count)
+                }
+                if (trimmed > 0) append("T\t").append(trimmed).append('\n')
+            }
+
+            /** 把 [other] 并进当前内容：同词取较大次数、较近时间，同搭配取较大计数。 */
+            fun mergeFrom(other: ParsedSnapshot): MergeDelta {
+                var addedWords = 0
+                var addedBigrams = 0
+                var changed = false
+                for ((word, count) in other.counts) {
+                    val lastUsedMs = other.lastUsed[word] ?: 0L
+                    val old = counts[word]
+                    if (old == null) {
+                        counts[word] = count
+                        lastUsed[word] = lastUsedMs
+                        addedWords++
+                        changed = true
+                    } else {
+                        if (count > old) {
+                            counts[word] = count
+                            changed = true
+                        }
+                        if (lastUsedMs > (lastUsed[word] ?: 0L)) {
+                            lastUsed[word] = lastUsedMs
+                            changed = true
+                        }
+                    }
+                }
+                for ((prev, row) in other.bigrams) {
+                    val target = bigrams.getOrPut(prev) { HashMap() }
+                    for ((next, count) in row) {
+                        val old = target[next]
+                        if (old == null || count > old) {
+                            if (old == null) addedBigrams++
+                            target[next] = count
+                            changed = true
+                        }
+                    }
+                }
+                if (other.trimmed > trimmed) {
+                    trimmed = other.trimmed
+                    changed = true
+                }
+                return MergeDelta(addedWords, addedBigrams, changed)
+            }
+        }
+
+        /**
+         * 解析学习库文本：`W 词 次数 最近使用`、`B 前词 后词 次数`、`T 累计淘汰数`。
+         *
+         * 逐行按下标切字段而不用 split（满量 5.5 万行时 split 会产生十几万次临时列表）；
+         * 没有制表符的行（导出文件里的 `#` 注释、空行）直接跳过。
+         */
+        internal fun parseSnapshot(text: String): ParsedSnapshot {
+            val parsed = ParsedSnapshot()
+            var start = 0
+            while (start < text.length) {
+                val newline = text.indexOf('\n', start)
+                val end = if (newline < 0) text.length else newline
+                val line = text.substring(start, end).trimEnd('\r')
+                start = end + 1
+                if (line.isEmpty()) continue
+                val t1 = line.indexOf('\t')
+                if (t1 < 0) continue
+                if (line[0] == 'T' && t1 == 1) {
+                    val total = line.substring(2).toIntOrNull()
+                    if (total != null && total > parsed.trimmed) parsed.trimmed = total
+                    continue
+                }
+                val t2 = line.indexOf('\t', t1 + 1)
+                if (t2 < 0) continue
+                val t3 = line.indexOf('\t', t2 + 1)
+                if (t3 < 0) continue
+                val kind = line.substring(0, t1)
+                val first = line.substring(t1 + 1, t2)
+                val second = line.substring(t2 + 1, t3)
+                val fourth = line.substring(t3 + 1)
+                if (kind == "W") {
+                    val count = second.toFloatOrNull() ?: continue
+                    val lastUsedMs = fourth.toLongOrNull() ?: 0L
+                    parsed.counts[first] = maxOf(parsed.counts[first] ?: 0f, count)
+                    parsed.lastUsed[first] = maxOf(parsed.lastUsed[first] ?: 0L, lastUsedMs)
+                } else if (kind == "B") {
+                    val count = fourth.toIntOrNull() ?: continue
+                    val row = parsed.bigrams.getOrPut(first) { HashMap() }
+                    row[second] = maxOf(row[second] ?: 0, count)
+                }
+            }
+            return parsed
+        }
+
+        /** 统计一段学习库文本的规模（导入前的确认弹窗用，不写任何数据）。 */
+        fun countSnapshot(text: String): Stats = parseSnapshot(text).let {
+            Stats(it.wordCount, it.bigramCount, it.trimmed)
+        }
+
+        /**
+         * 合并导入学习库文本。
+         *
+         * 进程内有活跃实例时直接并进内存（随后按防抖落盘）；否则读文件、合并、原子写回。
+         * 输入法不在运行时也能恢复，下次启动自然读到新文件。
+         */
+        fun importSnapshot(directory: File?, text: String): ImportResult {
+            val incoming = parseSnapshot(text)
+            if (incoming.wordCount == 0 && incoming.bigramCount == 0) {
+                return ImportResult(0, 0, false)
+            }
+            active?.takeIf { it.isLoaded }?.let { return it.mergeSnapshot(text) }
+            val dir = directory ?: return ImportResult(incoming.wordCount, incoming.bigramCount, false)
+            val file = File(dir, FILE_NAME)
+            val base = if (file.isFile) {
+                runCatching { parseSnapshot(file.readText(Charsets.UTF_8)) }
+                    .getOrElse { ParsedSnapshot() }
+            } else {
+                ParsedSnapshot()
+            }
+            val delta = base.mergeFrom(incoming)
+            if (delta.changed) {
+                runCatching {
+                    dir.mkdirs()
+                    val tmp = File(dir, FILE_NAME + ".tmp")
+                    tmp.writeText(base.toText(), Charsets.UTF_8)
+                    if (!tmp.renameTo(file)) {
+                        file.delete()
+                        tmp.copyTo(file, overwrite = true)
+                        tmp.delete()
+                    }
+                }.onFailure { return ImportResult(incoming.wordCount, incoming.bigramCount, false) }
+            }
+            return ImportResult(incoming.wordCount, incoming.bigramCount, delta.changed)
+        }
+
+        /** 一行词条（落盘 / 导出 / 合并写回共用同一格式）。 */
+        internal fun appendWordLine(out: StringBuilder, word: String, count: Float, lastUsedMs: Long) {
+            out.append("W\t").append(word).append('\t')
+                .append(String.format(Locale.US, "%.2f", count)).append('\t')
+                .append(lastUsedMs).append('\n')
+        }
+
+        /** 一行搭配。 */
+        internal fun appendBigramLine(out: StringBuilder, prev: String, next: String, count: Int) {
+            out.append("B\t").append(prev).append('\t').append(next).append('\t')
+                .append(count).append('\n')
         }
 
         /** 清除全部学习数据：内存态 + 磁盘文件（设置页调用，可在任意线程）。 */
@@ -307,7 +488,7 @@ class WordLearningStore(
      * 词表上限（条），由设置页控制，默认 [DEFAULT_MAX_WORDS]。
      *
      * 只影响「学多少词」：超过上限时按「次数 × 最近使用」裁到上限的 90%。
-     * 搭配表上限固定，不随此项变化。
+     * 搭配表上限按 [bigramsPerWord] 跟随词表变化。
      */
     @Volatile
     var maxWords: Int = DEFAULT_MAX_WORDS
@@ -350,6 +531,13 @@ class WordLearningStore(
     }
 
     /**
+     * 搭配上限系数（每个词允许保留多少条不同搭配），默认 [DEFAULT_BIGRAMS_PER_WORD]。
+     */
+    @Volatile
+    var bigramsPerWord: Int = DEFAULT_BIGRAMS_PER_WORD
+        private set
+
+    /**
      * 调整词表上限并立即按新上限裁剪一次。
      *
      * 调小上限时不能等到下一次落盘才裁——那之前内存里仍是旧规模，设置页显示的数字
@@ -359,6 +547,19 @@ class WordLearningStore(
         val target = value.coerceIn(MIN_MAX_WORDS, MAX_MAX_WORDS)
         if (target == maxWords) return
         maxWords = target
+        pruneAfterLimitChange()
+    }
+
+    /** 调整搭配系数（上限 = 词表 × 系数）并立即按新上限裁剪一次。 */
+    fun setBigramsPerWord(value: Int) {
+        val target = value.coerceIn(MIN_BIGRAMS_PER_WORD, MAX_BIGRAMS_PER_WORD)
+        if (target == bigramsPerWord) return
+        bigramsPerWord = target
+        pruneAfterLimitChange()
+    }
+
+    /** 上限变化后的即时裁剪：读 userdb 走 IO，裁剪本身在锁内完成。 */
+    private fun pruneAfterLimitChange() {
         val applyPrune = {
             refreshProtection()
             val pruned = synchronized(lock) {
@@ -563,56 +764,76 @@ class WordLearningStore(
             loaded = true
             return
         }
-        runCatching {
-            file.bufferedReader().use { reader ->
-                // 逐行按下标切字段，不用 split：满量 5.5 万行时 split 会产生十几万次
-                // 临时列表与字符串分配，是首屏加载的主要 GC 压力来源。
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) continue
-                    val t1 = line.indexOf('\t')
-                    if (t1 < 0) continue
-                    // 计数行只有两段（T\t<累计淘汰数>），必须在读后续字段前先分流
-                    if (line[0] == 'T' && t1 == 1) {
-                        val total = line.substring(2).toIntOrNull()
-                        if (total != null) {
-                            synchronized(lock) { trimmedTotal = maxOf(trimmedTotal, total) }
-                        }
-                        continue
+        val parsed = runCatching { parseSnapshot(file.readText(Charsets.UTF_8)) }.getOrNull()
+        if (parsed != null) mergeIntoMemory(parsed)
+        loaded = true
+    }
+
+    /**
+     * 把解析结果并进内存：同词取较大次数与较近使用时间，同搭配取较大计数。
+     *
+     * 加载 / 导入期间可能已经有新的上屏写进内存，所以一律取「较大值」，绝不用磁盘旧
+     * 快照覆盖刚记下的数据。
+     */
+    private fun mergeIntoMemory(parsed: ParsedSnapshot): MergeDelta {
+        var addedWords = 0
+        var addedBigrams = 0
+        var changed = false
+        synchronized(lock) {
+            for ((word, count) in parsed.counts) {
+                val lastUsed = parsed.lastUsed[word] ?: 0L
+                val existing = words[word]
+                if (existing == null) {
+                    words[word] = MutableStat(count, lastUsed)
+                    addedWords++
+                    changed = true
+                } else {
+                    if (count > existing.count) {
+                        existing.count = count
+                        changed = true
                     }
-                    val t2 = line.indexOf('\t', t1 + 1)
-                    if (t2 < 0) continue
-                    val t3 = line.indexOf('\t', t2 + 1)
-                    val kind = line.substring(0, t1)
-                    val first = line.substring(t1 + 1, t2)
-                    if (t3 < 0) continue
-                    val second = line.substring(t2 + 1, t3)
-                    val fourth = line.substring(t3 + 1)
-                    if (kind == "W") {
-                        val count = second.toFloatOrNull() ?: continue
-                        val lastUsed = fourth.toLongOrNull() ?: 0L
-                        synchronized(lock) {
-                            // 加载期间可能已经有新的上屏写进内存：保留两者中更大的计数，
-                            // 不要让磁盘旧快照把刚记下来的调用覆盖掉。
-                            val existing = words[first]
-                            if (existing == null) {
-                                words[first] = MutableStat(count, lastUsed)
-                            } else {
-                                existing.count = maxOf(existing.count, count)
-                                existing.lastUsedMs = maxOf(existing.lastUsedMs, lastUsed)
-                            }
-                        }
-                    } else if (kind == "B") {
-                        val count = fourth.toIntOrNull() ?: continue
-                        synchronized(lock) {
-                            val next = bigrams.getOrPut(first) { HashMap() }
-                            next[second] = maxOf(next[second] ?: 0, count)
-                        }
+                    if (lastUsed > existing.lastUsedMs) {
+                        existing.lastUsedMs = lastUsed
+                        changed = true
                     }
                 }
             }
+            for ((prev, row) in parsed.bigrams) {
+                val target = bigrams.getOrPut(prev) { HashMap() }
+                for ((next, count) in row) {
+                    val old = target[next]
+                    if (old == null || count > old) {
+                        if (old == null) addedBigrams++
+                        target[next] = count
+                        changed = true
+                    }
+                }
+            }
+            if (parsed.trimmed > trimmedTotal) {
+                trimmedTotal = parsed.trimmed
+                changed = true
+            }
         }
-        loaded = true
+        return MergeDelta(addedWords, addedBigrams, changed)
+    }
+
+    /**
+     * 合并导入一段学习库文本（「导入词库」选中导出的 .tsv 时调用）。
+     *
+     * 合并而不是覆盖：本机可能刚学了新词，覆盖等于把更新的数据丢掉。
+     *
+     * @return 文件里的条数与本机是否有变化（都已存在时提示「无新增」）
+     */
+    fun mergeSnapshot(text: String): ImportResult {
+        val parsed = parseSnapshot(text)
+        if (parsed.wordCount == 0 && parsed.bigramCount == 0) return ImportResult(0, 0, false)
+        val delta = mergeIntoMemory(parsed)
+        if (delta.changed) {
+            dirty = true
+            statVersion++
+            scheduleSave()
+        }
+        return ImportResult(parsed.wordCount, parsed.bigramCount, delta.changed)
     }
 
     private fun scheduleSave(immediate: Boolean = false) {
@@ -695,19 +916,12 @@ class WordLearningStore(
      */
     private fun buildSnapshot(): String = buildString {
         for ((word, stat) in words) {
-            append("W\t").append(word).append('\t')
-                .append(String.format(Locale.US, "%.2f", stat.count)).append('\t')
-                .append(stat.lastUsedMs).append('\n')
+            appendWordLine(this, word, stat.count, stat.lastUsedMs)
         }
         for ((prev, row) in bigrams) {
-            for ((next, count) in row) {
-                append("B\t").append(prev).append('\t').append(next).append('\t')
-                    .append(count).append('\n')
-            }
+            for ((next, count) in row) appendBigramLine(this, prev, next, count)
         }
-        if (trimmedTotal > 0) {
-            append("T\t").append(trimmedTotal).append('\n')
-        }
+        if (trimmedTotal > 0) append("T\t").append(trimmedTotal).append('\n')
     }
 
     /** 冷热分：次数 × 新近度（30 天半衰，30 天未用的词按半次计）。 */
@@ -771,7 +985,7 @@ class WordLearningStore(
                 changed = true
             }
         }
-        val bigramCap = bigramCapFor(cap)
+        val bigramCap = bigramCapFor(cap, bigramsPerWord)
         val total = bigrams.values.sumOf { it.size }
         if (total > bigramCap) {
             val keepCount = (bigramCap * BIGRAM_TRIM_KEEP_RATIO).toInt().coerceAtLeast(1)

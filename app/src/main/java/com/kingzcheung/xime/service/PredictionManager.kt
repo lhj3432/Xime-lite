@@ -73,6 +73,9 @@ class PredictionManager(
             store.saveIdleMs = effectiveSaveIdleMs()
             // 词表上限同样来自设置页：懒加载时读一次，之后由设置页实时推送（applyMaxWordsToActive）
             runCatching { store.setMaxWords(SettingsPreferences.getLearningMaxWords(context)) }
+            runCatching {
+                store.setBigramsPerWord(SettingsPreferences.getLearningBigramsPerWord(context))
+            }
             // 用户词库里的词不参与冷词淘汰；引擎未就绪时返回 null，学习库会跳过本轮裁剪
             store.protectedWordsProvider = {
                 if (runCatching { SettingsPreferences.isUserDictProtectionEnabled(context) }

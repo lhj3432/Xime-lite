@@ -661,7 +661,19 @@
     <string name="s_cibiao_zidingyi_shuoming">手動輸入 1000–50000 條</string>
     <string name="s_cibiao_shuru_tishi">條數</string>
     <string name="s_cibiao_fanwei_tishi">請輸入 1000–50000 之間的整數</string>
-    <string name="s_cibiao_dapei">搭配上限 %1$s 條（詞表 × 8）</string>
+    <string name="s_cibiao_dapei">目前上限 %1$s 條（詞表 × %2$s）</string>
+    <string name="s_dapeishangxian">搭配上限</string>
+    <string name="s_dapei_xishu_jianjie">上限 = 詞表 × 係數，係數越大保留越多次要搭配</string>
+    <string name="s_dapei_xishu_title">×%1$s</string>
+    <string name="s_dapei_4_shuoming">省記憶體，只留強搭配</string>
+    <string name="s_dapei_8_shuoming">預設，夠日常使用</string>
+    <string name="s_dapei_12_shuoming">保留更多弱搭配</string>
+    <string name="s_dapei_16_shuoming">重度使用，排序更貼合個人習慣</string>
+    <string name="s_dapei_zidingyi">自訂…</string>
+    <string name="s_dapei_zidingyi_shuoming">手動輸入 2–32 的係數</string>
+    <string name="s_dapei_shuru_tishi">係數</string>
+    <string name="s_dapei_fanwei_tishi">請輸入 2–32 之間的整數</string>
+    <string name="s_dapei_tiao">×%1$s</string>
     <string name="s_cibiao_jinlin">已接近上限，調大上限可避免冷詞被淘汰</string>
     <string name="s_cibiao_yixiaoguo">詞表上限已生效</string>
     <string name="s_cibiao_xiacishengxiao">已儲存，輸入法下次啟動生效</string>

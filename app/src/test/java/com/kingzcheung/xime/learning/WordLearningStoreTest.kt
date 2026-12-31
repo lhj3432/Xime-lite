@@ -172,6 +172,80 @@ class WordLearningStoreTest {
     }
 
     @Test
+    fun `搭配系数可调并立即按新上限裁剪`() {
+        val s = WordLearningStore(directory = null)
+        s.setMaxWords(1000)
+        assertEquals("默认系数 8", 8000, WordLearningStore.bigramCapFor(1000))
+
+        for (a in 0 until 100) {
+            val prev = "${(0x4E00 + a).toChar()}前"
+            for (b in 0..60) {
+                val next = "${(0x4E00 + b).toChar()}后"
+                s.recordCommitted(prev, LearningProfile.BALANCED)
+                s.recordCommitted(next, LearningProfile.BALANCED)
+            }
+        }
+        assertTrue(s.stats().bigrams > 8000)
+
+        s.setBigramsPerWord(4)
+
+        assertEquals(4, s.bigramsPerWord)
+        assertEquals("上限 = 词表 1000 × 系数 4", 4000, WordLearningStore.bigramCapFor(1000, 4))
+        assertEquals("按新上限的 90% 立即裁剪", 3600, s.stats().bigrams)
+    }
+
+    @Test
+    fun `搭配系数越界夹到边界`() {
+        val s = WordLearningStore(directory = null)
+        s.setBigramsPerWord(1)
+        assertEquals(WordLearningStore.MIN_BIGRAMS_PER_WORD, s.bigramsPerWord)
+        s.setBigramsPerWord(99)
+        assertEquals(WordLearningStore.MAX_BIGRAMS_PER_WORD, s.bigramsPerWord)
+    }
+
+    @Test
+    fun `解析导出的学习记录并统计规模`() {
+        val text = buildString {
+            append("# Xime 本地学习记录（词频 + 相邻搭配）\n")
+            append("# 行格式说明\n")
+            append("W\t今天\t2.00\t1700000000000\n")
+            append("W\t天气\t1.00\t1700000000001\n")
+            append("B\t今天\t天气\t3\n")
+            append("T\t7\n")
+        }
+        val stats = WordLearningStore.countSnapshot(text)
+        assertEquals(2, stats.words)
+        assertEquals(1, stats.bigrams)
+        assertEquals(7, stats.trimmed)
+    }
+
+    @Test
+    fun `合并导入学习记录时同词取较大次数`() {
+        val dir = java.nio.file.Files.createTempDirectory("xime-learning-import").toFile()
+        try {
+            val base = WordLearningStore(directory = dir)
+            base.recordCommitted("今天", LearningProfile.BALANCED)
+            base.recordCommitted("天气", LearningProfile.BALANCED)
+            base.saveNow()
+
+            val incoming = "W\t今天\t9.00\t1800000000000\nW\t世界\t1.00\t1800000000001\n"
+
+            val result = WordLearningStore.importSnapshot(dir, incoming)
+            assertTrue("有新增就该报 merged", result.merged)
+            assertEquals(2, result.fileWords)
+
+            // 读回确认：词数变为 3（今天 / 天气 / 世界），今天的次数被抬到 9
+            val reader = WordLearningStore(directory = dir)
+            reader.load()
+            val stats = reader.stats()
+            assertEquals(3, stats.words)
+            assertEquals("同词取较大次数", 9f, reader.stat("今天")!!.count, 0.001f)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `导出快照含词条与搭配并带可读行格式`() {
         val dir = java.nio.file.Files.createTempDirectory("xime-learning-export").toFile()
         try {

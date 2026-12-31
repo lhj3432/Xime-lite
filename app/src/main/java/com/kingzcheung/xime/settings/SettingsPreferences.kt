@@ -37,6 +37,8 @@ object SettingsPreferences {
     private const val KEY_LEARNING_SAVE_IDLE_SEC = "learning_save_idle_sec"
     /** 学习词表上限（条），0 / 缺省表示用 WordLearningStore 默认值。 */
     private const val KEY_LEARNING_MAX_WORDS = "learning_max_words"
+    /** 搭配上限系数（词表 × 系数），缺省用 WordLearningStore 默认值。 */
+    private const val KEY_LEARNING_BIGRAMS_PER_WORD = "learning_bigrams_per_word"
 
     /** 用户词库词条是否免于学习库冷词淘汰（默认开）。 */
     private const val KEY_LEARNING_PROTECT_USERDICT = "learning_protect_userdict"
@@ -475,6 +477,30 @@ object SettingsPreferences {
             words.coerceIn(
                 com.kingzcheung.xime.learning.WordLearningStore.MIN_MAX_WORDS,
                 com.kingzcheung.xime.learning.WordLearningStore.MAX_MAX_WORDS
+            )
+        ).apply()
+    }
+
+    /**
+     * 搭配上限系数：上限 = 词表上限 × 该值，默认 8。
+     *
+     * 与 `WordLearningStore` 的夹取范围一致（2–32）；改动只影响后续裁剪，即时生效。
+     */
+    fun getLearningBigramsPerWord(context: Context): Int =
+        getPrefs(context).getInt(
+            KEY_LEARNING_BIGRAMS_PER_WORD,
+            com.kingzcheung.xime.learning.WordLearningStore.DEFAULT_BIGRAMS_PER_WORD
+        ).coerceIn(
+            com.kingzcheung.xime.learning.WordLearningStore.MIN_BIGRAMS_PER_WORD,
+            com.kingzcheung.xime.learning.WordLearningStore.MAX_BIGRAMS_PER_WORD
+        )
+
+    fun setLearningBigramsPerWord(context: Context, perWord: Int) {
+        getPrefs(context).edit().putInt(
+            KEY_LEARNING_BIGRAMS_PER_WORD,
+            perWord.coerceIn(
+                com.kingzcheung.xime.learning.WordLearningStore.MIN_BIGRAMS_PER_WORD,
+                com.kingzcheung.xime.learning.WordLearningStore.MAX_BIGRAMS_PER_WORD
             )
         ).apply()
     }

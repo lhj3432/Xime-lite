@@ -151,6 +151,14 @@ fun LearningSettingsContent(onBack: () -> Unit) {
     }
     var showMaxWordsDialog by remember { mutableStateOf(false) }
     var maxWordsDraft by remember { mutableStateOf("") }
+    var bigramsPerWord by remember {
+        mutableIntStateOf(
+            runCatching { SettingsPreferences.getLearningBigramsPerWord(context) }
+                .getOrDefault(WordLearningStore.DEFAULT_BIGRAMS_PER_WORD)
+        )
+    }
+    var showBigramsDialog by remember { mutableStateOf(false) }
+    var bigramsDraft by remember { mutableStateOf("") }
     // 用户词库里的词是否免于冷词淘汰（默认开）
     var protectUserDict by remember {
         mutableStateOf(
@@ -165,6 +173,22 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         maxWords = target
         runCatching { SettingsPreferences.setLearningMaxWords(context, target) }
         val live = runCatching { WordLearningStore.applyMaxWordsToActive(target) }
+            .getOrDefault(false)
+        stats = null
+        statsToken++
+        if (!live) {
+            Toast.makeText(context, tr(R.string.s_cibiao_xiacishengxiao), Toast.LENGTH_SHORT).show()
+        }
+    }
+    // 搭配系数：写偏好 + 推给运行中的输入法（会立即按新上限裁剪），统计随后重算
+    val applyBigramsPerWord: (Int) -> Unit = { raw ->
+        val target = raw.coerceIn(
+            WordLearningStore.MIN_BIGRAMS_PER_WORD,
+            WordLearningStore.MAX_BIGRAMS_PER_WORD
+        )
+        bigramsPerWord = target
+        runCatching { SettingsPreferences.setLearningBigramsPerWord(context, target) }
+        val live = runCatching { WordLearningStore.applyBigramsPerWordToActive(target) }
             .getOrDefault(false)
         stats = null
         statsToken++
@@ -303,15 +327,6 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                     Text(
-                        text = tr(
-                            R.string.s_cibiao_dapei,
-                            WordLearningStore.bigramCapFor(maxWords).toString()
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    Text(
                         text = tr(R.string.s_cibiaoshangxian_jianjie),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -359,6 +374,49 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                         onClick = {
                             maxWordsDraft = maxWords.toString()
                             showMaxWordsDialog = true
+                        }
+                    )
+                })
+            }
+
+            item {
+                SettingsSection(title = tr(R.string.s_dapeishangxian), content = {
+                    Text(
+                        text = tr(
+                            R.string.s_cibiao_dapei,
+                            WordLearningStore.bigramCapFor(maxWords, bigramsPerWord).toString(),
+                            bigramsPerWord.toString()
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = tr(R.string.s_dapei_xishu_jianjie),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    BIGRAM_OPTIONS.forEach { option ->
+                        LearningProfileOptionRow(
+                            title = tr(R.string.s_dapei_xishu_title, option.toString()),
+                            subtitle = bigramsSubtitle(option),
+                            selected = bigramsPerWord == option,
+                            onClick = { applyBigramsPerWord(option) }
+                        )
+                        SettingsRowDivider()
+                    }
+                    LearningProfileOptionRow(
+                        title = tr(R.string.s_dapei_zidingyi),
+                        subtitle = if (bigramsPerWord in BIGRAM_OPTIONS) {
+                            tr(R.string.s_dapei_zidingyi_shuoming)
+                        } else {
+                            tr(R.string.s_dapei_tiao, bigramsPerWord.toString())
+                        },
+                        selected = bigramsPerWord !in BIGRAM_OPTIONS,
+                        onClick = {
+                            bigramsDraft = bigramsPerWord.toString()
+                            showBigramsDialog = true
                         }
                     )
                 })
@@ -576,6 +634,46 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         )
     }
 
+    if (showBigramsDialog) {
+        AlertDialog(
+            onDismissRequest = { showBigramsDialog = false },
+            title = { Text(tr(R.string.s_dapeishangxian)) },
+            text = {
+                OutlinedTextField(
+                    value = bigramsDraft,
+                    onValueChange = { input -> bigramsDraft = input.filter { it.isDigit() }.take(2) },
+                    singleLine = true,
+                    label = { Text(tr(R.string.s_dapei_shuru_tishi)) },
+                    supportingText = { Text(tr(R.string.s_dapei_fanwei_tishi)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val value = bigramsDraft.toIntOrNull()
+                    if (value == null ||
+                        value < WordLearningStore.MIN_BIGRAMS_PER_WORD ||
+                        value > WordLearningStore.MAX_BIGRAMS_PER_WORD
+                    ) {
+                        Toast.makeText(context, tr(R.string.s_dapei_fanwei_tishi), Toast.LENGTH_SHORT)
+                            .show()
+                    } else {
+                        showBigramsDialog = false
+                        applyBigramsPerWord(value)
+                    }
+                }) {
+                    Text(tr(R.string.s_queding))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBigramsDialog = false }) {
+                    Text(tr(R.string.s_quxiao))
+                }
+            }
+        )
+    }
+
     // 二次确认：学习数据是不可逆的本地积累，误触一次等于把几个月的候选排序养成都清了。
     if (showClearConfirm) {
         AlertDialog(
@@ -687,6 +785,16 @@ private fun LearningSwitchRow(
 
 /** 词表上限预设（条）：覆盖「够用 / 默认 / 专业 / 大词量」四档，超出范围用自定义。 */
 private val MAX_WORD_OPTIONS = listOf(3000, 5000, 10000, 20000)
+
+/** 搭配系数预设：省内存 / 默认 / 弱搭配多一点 / 重度使用。 */
+private val BIGRAM_OPTIONS = listOf(4, 8, 12, 16)
+
+private fun bigramsSubtitle(perWord: Int): String = when (perWord) {
+    4 -> tr(R.string.s_dapei_4_shuoming)
+    12 -> tr(R.string.s_dapei_12_shuoming)
+    16 -> tr(R.string.s_dapei_16_shuoming)
+    else -> tr(R.string.s_dapei_8_shuoming)
+}
 
 private fun maxWordsTitle(words: Int): String = when (words) {
     3000 -> tr(R.string.s_cibiao_3000)

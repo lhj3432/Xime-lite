@@ -314,7 +314,12 @@
     <string name="s_bianma_qita">其他</string>
     <string name="s_daoruciku">导入词库</string>
     <string name="s_daoruciku_jianjie">导入的外部词库，挂到方案后参与候选</string>
-    <string name="s_daoruciku_shuoming">支持搜狗、QQ、百度、微软、Fcitx5 等拼音词库；导入后生成派生词库，不改动原方案词典</string>
+    <string name="s_daoruciku_shuoming">支持搜狗、QQ、百度、微软、Fcitx5 等拼音词库；导入后生成派生词库，不改动原方案词典；选中「备份词库」导出的学习记录（.tsv）会转去合并学习数据</string>
+    <string name="s_xuexijilu_daoru">导入学习记录？</string>
+    <string name="s_xuexijilu_daoru_shuoming">这是「备份词库」导出的学习记录：%1$s 个词 / %2$s 条搭配。将合并到当前记录（同词取较大次数），不会覆盖本机更新的数据。</string>
+    <string name="s_xuexijilu_daoru_wancheng">已合并学习记录：%1$s 词 / %2$s 搭配</string>
+    <string name="s_xuexijilu_daoru_wuxinzeng">学习记录已是最新，无新增</string>
+    <string name="s_xuexijilu_daoru_shibai">导入学习记录失败</string>
     <string name="s_daoruciku_kong">还没有导入的词库</string>
     <string name="s_daoruciku_tianjia">导入词库</string>
     <string name="s_daoruciku_congwenjian">从文件导入</string>
@@ -688,7 +693,19 @@
     <string name="s_cibiao_zidingyi_shuoming">手动输入 1000–50000 条</string>
     <string name="s_cibiao_shuru_tishi">条数</string>
     <string name="s_cibiao_fanwei_tishi">请输入 1000–50000 之间的整数</string>
-    <string name="s_cibiao_dapei">搭配上限 %1$s 条（词表 × 8）</string>
+    <string name="s_cibiao_dapei">当前上限 %1$s 条（词表 × %2$s）</string>
+    <string name="s_dapeishangxian">搭配上限</string>
+    <string name="s_dapei_xishu_jianjie">上限 = 词表 × 系数，系数越大保留越多次要搭配</string>
+    <string name="s_dapei_xishu_title">×%1$s</string>
+    <string name="s_dapei_4_shuoming">省内存，只留强搭配</string>
+    <string name="s_dapei_8_shuoming">默认，够日常使用</string>
+    <string name="s_dapei_12_shuoming">保留更多弱搭配</string>
+    <string name="s_dapei_16_shuoming">重度使用，排序更贴合个人习惯</string>
+    <string name="s_dapei_zidingyi">自定义…</string>
+    <string name="s_dapei_zidingyi_shuoming">手动输入 2–32 的系数</string>
+    <string name="s_dapei_shuru_tishi">系数</string>
+    <string name="s_dapei_fanwei_tishi">请输入 2–32 之间的整数</string>
+    <string name="s_dapei_tiao">×%1$s</string>
     <string name="s_cibiao_jinlin">已接近上限，调大上限可避免冷词被淘汰</string>
     <string name="s_cibiao_yixiaoguo">词表上限已生效</string>
     <string name="s_cibiao_xiacishengxiao">已保存，输入法下次启动生效</string>
