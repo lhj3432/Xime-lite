@@ -24,6 +24,25 @@ class WordLearningStore(
     private val scope: CoroutineScope? = null,
 ) : LearningLookup {
 
+    /**
+     * 导入前的分析结果：文件规模、会新增多少、文件里记录的上限。
+     *
+     * 上限为 null 表示旧版本导出的文件没有这两行，导入时就不提示同步调整。
+     */
+    data class ImportAnalysis(
+        val fileWords: Int,
+        val fileBigrams: Int,
+        val newWords: Int,
+        val newBigrams: Int,
+        val maxWords: Int?,
+        val bigramsPerWord: Int?,
+    ) {
+        /** 文件记录的上限是否与本机不同（没有记录一律视为相同）。 */
+        fun differsFrom(currentMaxWords: Int, currentPerWord: Int): Boolean =
+            (maxWords != null && maxWords != currentMaxWords) ||
+                (bigramsPerWord != null && bigramsPerWord != currentPerWord)
+    }
+
     companion object {
         const val FILE_NAME = "learning.tsv"
 
@@ -378,9 +397,86 @@ class WordLearningStore(
             return parsed
         }
 
-        /** 统计一段学习库文本的规模（导入前的确认弹窗用，不写任何数据）。 */
+        /** 导出文件头里记录上限的两行标记（机读，人类看不懂也不影响）。 */
+        private const val META_MAX_WORDS = "# learning-max-words:"
+        private const val META_BIGRAMS_PER_WORD = "# learning-bigrams-per-word:"
+
+        /** 统计一段学习库文本的规模（只解析，不写任何数据）。 */
         fun countSnapshot(text: String): Stats = parseSnapshot(text).let {
             Stats(it.wordCount, it.bigramCount, it.trimmed)
+        }
+
+        /**
+         * 分析待导入的学习记录：文件里有多少、其中多少是本机没有的、文件记录的上限。
+         *
+         * 全部只读内存/文件，不做合并；弹窗据此给出「新增 N 词 / M 搭配」的准确预期。
+         */
+        fun analyzeImport(directory: File?, text: String): ImportAnalysis {
+            val incoming = parseSnapshot(text)
+            val meta = parseLimitsMeta(text)
+            val store = active?.takeIf { it.isLoaded }
+            var newWords = 0
+            var newBigrams = 0
+            if (store != null) {
+                synchronized(store.lock) {
+                    for ((word, _) in incoming.counts) {
+                        if (!store.words.containsKey(word)) newWords++
+                    }
+                    for ((prev, row) in incoming.bigrams) {
+                        val known = store.bigrams[prev]
+                        for ((next, _) in row) {
+                            if (known?.get(next) == null) newBigrams++
+                        }
+                    }
+                }
+            } else {
+                val base = directory
+                    ?.let { File(it, FILE_NAME) }
+                    ?.takeIf { it.isFile }
+                    ?.let { runCatching { parseSnapshot(it.readText(Charsets.UTF_8)) }.getOrNull() }
+                    ?: ParsedSnapshot()
+                for ((word, _) in incoming.counts) {
+                    if (!base.counts.containsKey(word)) newWords++
+                }
+                for ((prev, row) in incoming.bigrams) {
+                    val known = base.bigrams[prev]
+                    for ((next, _) in row) {
+                        if (known?.get(next) == null) newBigrams++
+                    }
+                }
+            }
+            return ImportAnalysis(
+                fileWords = incoming.wordCount,
+                fileBigrams = incoming.bigramCount,
+                newWords = newWords,
+                newBigrams = newBigrams,
+                maxWords = meta.first,
+                bigramsPerWord = meta.second,
+            )
+        }
+
+        /** 从文件头注释里读导出时的上限（没有就返回 null）。 */
+        private fun parseLimitsMeta(text: String): Pair<Int?, Int?> {
+            var maxWords: Int? = null
+            var perWord: Int? = null
+            var start = 0
+            var scanned = 0
+            while (start < text.length && scanned < 12) {
+                val newline = text.indexOf('\n', start)
+                val end = if (newline < 0) text.length else newline
+                val line = text.substring(start, end).trimEnd('\r')
+                start = end + 1
+                scanned++
+                if (!line.startsWith("#")) continue
+                // 常量自带 "# " 前缀，直接按整行比对
+                when {
+                    line.startsWith(META_MAX_WORDS) ->
+                        maxWords = line.removePrefix(META_MAX_WORDS).trim().toIntOrNull()
+                    line.startsWith(META_BIGRAMS_PER_WORD) ->
+                        perWord = line.removePrefix(META_BIGRAMS_PER_WORD).trim().toIntOrNull()
+                }
+            }
+            return maxWords to perWord
         }
 
         /**

@@ -220,6 +220,37 @@ class WordLearningStoreTest {
     }
 
     @Test
+    fun `导入分析给出新增数与文件记录的上限`() {
+        val dir = java.nio.file.Files.createTempDirectory("xime-learning-analyze").toFile()
+        try {
+            val base = WordLearningStore(directory = dir)
+            base.recordCommitted("今天", LearningProfile.BALANCED)
+            base.saveNow()
+
+            val text = buildString {
+                append("# Xime 本地学习记录（词频 + 相邻搭配）\n")
+                append("# learning-max-words: 10000\n")
+                append("# learning-bigrams-per-word: 12\n")
+                append("W\t今天\t5.00\t1800000000000\n")
+                append("W\t世界\t1.00\t1800000000001\n")
+                append("B\t今天\t世界\t2\n")
+            }
+            val analysis = WordLearningStore.analyzeImport(dir, text)
+            assertEquals(2, analysis.fileWords)
+            assertEquals(1, analysis.fileBigrams)
+            assertEquals(1, analysis.newWords)
+            assertEquals(1, analysis.newBigrams)
+            assertEquals(10000, analysis.maxWords)
+            assertEquals(12, analysis.bigramsPerWord)
+            assertTrue(analysis.differsFrom(5000, 8))
+            // 本机与之相同就不提示同步
+            assertTrue(!analysis.differsFrom(10000, 12))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `合并导入学习记录时同词取较大次数`() {
         val dir = java.nio.file.Files.createTempDirectory("xime-learning-import").toFile()
         try {

@@ -167,6 +167,12 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         )
     }
 
+    // 各分区默认折叠：一屏能看全所有当前取值，只有真要改的那组才展开
+    var profileExpanded by remember { mutableStateOf(false) }
+    var associationExpanded by remember { mutableStateOf(false) }
+    var saveIdleExpanded by remember { mutableStateOf(false) }
+    var limitsExpanded by remember { mutableStateOf(false) }
+
     // 写偏好 + 立即推给运行中的输入法（会顺带按新上限裁剪），统计随即重算，界面数字与上限同步
     val applyMaxWords: (Int) -> Unit = { raw ->
         val target = raw.coerceIn(WordLearningStore.MIN_MAX_WORDS, WordLearningStore.MAX_MAX_WORDS)
@@ -246,7 +252,12 @@ fun LearningSettingsContent(onBack: () -> Unit) {
             }
 
             item {
-                SettingsSection(title = tr(R.string.s_zidongjici_qiangdu), content = {
+                CollapsibleSettingsSection(
+                    title = tr(R.string.s_zidongjici_qiangdu),
+                    summary = learningProfileTitle(profile),
+                    expanded = profileExpanded,
+                    onToggle = { profileExpanded = !profileExpanded },
+                ) {
                     LearningProfile.all.forEachIndexed { index, option ->
                         LearningProfileOptionRow(
                             title = learningProfileTitle(option),
@@ -261,11 +272,20 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                             SettingsRowDivider()
                         }
                     }
-                })
+                }
             }
 
             item {
-                SettingsSection(title = tr(R.string.s_lianxiangxingwei), content = {
+                CollapsibleSettingsSection(
+                    title = tr(R.string.s_lianxiangxingwei),
+                    summary = tr(
+                        R.string.s_lianxiang_zhaiyao,
+                        onOffText(spaceCommit),
+                        onOffText(singleAssociation)
+                    ),
+                    expanded = associationExpanded,
+                    onToggle = { associationExpanded = !associationExpanded },
+                ) {
                     LearningSwitchRow(
                         title = tr(R.string.s_konggelianxiangci),
                         subtitle = tr(R.string.s_konggelianxiangci_shuoming),
@@ -285,11 +305,16 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                             runCatching { SettingsPreferences.setAssociationSingleMode(context, it) }
                         }
                     )
-                })
+                }
             }
 
             item {
-                SettingsSection(title = tr(R.string.s_baocunshiji), content = {
+                CollapsibleSettingsSection(
+                    title = tr(R.string.s_baocunshiji),
+                    summary = saveIdleTitle(saveIdleSec),
+                    expanded = saveIdleExpanded,
+                    onToggle = { saveIdleExpanded = !saveIdleExpanded },
+                ) {
                     SAVE_IDLE_OPTIONS.forEachIndexed { index, option ->
                         LearningProfileOptionRow(
                             title = saveIdleTitle(option),
@@ -315,13 +340,33 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
-                })
+                }
             }
 
+            // 词表与搭配两套上限本就是同一个「学多少」问题，收进一个折叠组，展开后按子标题分组
             item {
-                SettingsSection(title = tr(R.string.s_cibiaoshangxian), content = {
+                CollapsibleSettingsSection(
+                    title = tr(R.string.s_rongshangxian),
+                    summary = tr(
+                        R.string.s_rongshangxian_zhaiyao,
+                        maxWords.toString(),
+                        bigramsPerWord.toString()
+                    ),
+                    expanded = limitsExpanded,
+                    onToggle = { limitsExpanded = !limitsExpanded },
+                ) {
                     Text(
                         text = tr(R.string.s_cibiao_dangqian, statsSnapshot.words, maxWords),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = tr(
+                            R.string.s_cibiao_dapei,
+                            WordLearningStore.bigramCapFor(maxWords, bigramsPerWord).toString(),
+                            bigramsPerWord.toString()
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -332,18 +377,6 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
-                    SettingsRowDivider()
-                    LearningSwitchRow(
-                        title = tr(R.string.s_yonghuciku_miantaotai),
-                        subtitle = tr(R.string.s_yonghuciku_miantaotai_shuoming),
-                        checked = protectUserDict,
-                        onCheckedChange = {
-                            protectUserDict = it
-                            runCatching {
-                                SettingsPreferences.setUserDictProtectionEnabled(context, it)
-                            }
-                        }
-                    )
                     // 用量压到上限 95% 时提前提醒：等到真开始淘汰冷词再说，用户只会觉得「候选变笨了」
                     if (stats != null && statsSnapshot.words >= maxWords * 0.95f) {
                         Text(
@@ -353,6 +386,7 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
+                    LimitSubheading(tr(R.string.s_cibiaoshangxian))
                     MAX_WORD_OPTIONS.forEach { option ->
                         LearningProfileOptionRow(
                             title = maxWordsTitle(option),
@@ -376,21 +410,19 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                             showMaxWordsDialog = true
                         }
                     )
-                })
-            }
-
-            item {
-                SettingsSection(title = tr(R.string.s_dapeishangxian), content = {
-                    Text(
-                        text = tr(
-                            R.string.s_cibiao_dapei,
-                            WordLearningStore.bigramCapFor(maxWords, bigramsPerWord).toString(),
-                            bigramsPerWord.toString()
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    SettingsRowDivider()
+                    LearningSwitchRow(
+                        title = tr(R.string.s_yonghuciku_miantaotai),
+                        subtitle = tr(R.string.s_yonghuciku_miantaotai_shuoming),
+                        checked = protectUserDict,
+                        onCheckedChange = {
+                            protectUserDict = it
+                            runCatching {
+                                SettingsPreferences.setUserDictProtectionEnabled(context, it)
+                            }
+                        }
                     )
+                    LimitSubheading(tr(R.string.s_dapeishangxian))
                     Text(
                         text = tr(R.string.s_dapei_xishu_jianjie),
                         style = MaterialTheme.typography.bodySmall,
@@ -419,7 +451,7 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                             showBigramsDialog = true
                         }
                     )
-                })
+                }
             }
 
             item {
@@ -785,6 +817,21 @@ private fun LearningSwitchRow(
 
 /** 词表上限预设（条）：覆盖「够用 / 默认 / 专业 / 大词量」四档，超出范围用自定义。 */
 private val MAX_WORD_OPTIONS = listOf(3000, 5000, 10000, 20000)
+
+/** 开关状态文案（折叠摘要用，两个字足够）。 */
+private fun onOffText(enabled: Boolean): String =
+    tr(if (enabled) R.string.s_kaiqi else R.string.s_guanbi)
+
+/** 折叠组内的子标题（词表上限 / 搭配上限）。 */
+@Composable
+private fun LimitSubheading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+    )
+}
 
 /** 搭配系数预设：省内存 / 默认 / 弱搭配多一点 / 重度使用。 */
 private val BIGRAM_OPTIONS = listOf(4, 8, 12, 16)

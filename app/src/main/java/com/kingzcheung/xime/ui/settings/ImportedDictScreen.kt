@@ -65,6 +65,7 @@ import com.kingzcheung.xime.R
 import com.kingzcheung.xime.i18n.tr
 import com.kingzcheung.xime.dictionary.ImportedDictManager
 import com.kingzcheung.xime.learning.WordLearningStore
+import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.viewmodel.ImportedDictUiItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -204,17 +205,47 @@ fun ImportedDictContent(onBack: () -> Unit) {
     }
 
     pendingLearning?.let { snapshot ->
+        val analysis = snapshot.analysis
+        val currentMaxWords = remember(snapshot) {
+            runCatching { SettingsPreferences.getLearningMaxWords(context) }
+                .getOrDefault(WordLearningStore.DEFAULT_MAX_WORDS)
+        }
+        val currentPerWord = remember(snapshot) {
+            runCatching { SettingsPreferences.getLearningBigramsPerWord(context) }
+                .getOrDefault(WordLearningStore.DEFAULT_BIGRAMS_PER_WORD)
+        }
+        val capsDiffer = analysis.differsFrom(currentMaxWords, currentPerWord)
+        var syncCaps by remember(snapshot) { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = { pendingLearning = null },
             title = { Text(tr(R.string.s_xuexijilu_daoru)) },
             text = {
-                Text(
-                    tr(
-                        R.string.s_xuexijilu_daoru_shuoming,
-                        snapshot.words,
-                        snapshot.bigrams,
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        tr(
+                            R.string.s_xuexijilu_daoru_shuoming,
+                            analysis.fileWords,
+                            analysis.fileBigrams,
+                        )
                     )
-                )
+                    Text(tr(R.string.s_xuexijilu_daoru_xinzeng, analysis.newWords, analysis.newBigrams))
+                    // 文件头记录的上限与本机不同：同步过来才不会被新上限立刻裁掉
+                    if (capsDiffer) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { syncCaps = !syncCaps }
+                        ) {
+                            Checkbox(checked = syncCaps, onCheckedChange = { syncCaps = it })
+                            Text(
+                                tr(
+                                    R.string.s_xuexijilu_daoru_tongbu,
+                                    analysis.maxWords ?: currentMaxWords,
+                                    analysis.bigramsPerWord ?: currentPerWord,
+                                )
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -222,6 +253,20 @@ fun ImportedDictContent(onBack: () -> Unit) {
                         pendingLearning = null
                         scope.launch {
                             val learningDir = File(context.filesDir, "learning")
+                            if (capsDiffer && syncCaps) {
+                                analysis.maxWords?.let { words ->
+                                    runCatching { SettingsPreferences.setLearningMaxWords(context, words) }
+                                    runCatching { WordLearningStore.applyMaxWordsToActive(words) }
+                                }
+                                analysis.bigramsPerWord?.let { perWord ->
+                                    runCatching {
+                                        SettingsPreferences.setLearningBigramsPerWord(context, perWord)
+                                    }
+                                    runCatching {
+                                        WordLearningStore.applyBigramsPerWordToActive(perWord)
+                                    }
+                                }
+                            }
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
                                     WordLearningStore.importSnapshot(learningDir, snapshot.text)
@@ -526,8 +571,11 @@ private const val LEARNING_SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024
 /** 「备份词库」导出文件头里的标识，用来和普通词表区分。 */
 private const val LEARNING_HEADER_MARK = "Xime 本地学习记录"
 
-/** 选中文件里读出来的学习记录（数量用于确认弹窗）。 */
-private data class LearningSnapshot(val words: Int, val bigrams: Int, val text: String)
+/** 选中文件里读出来的学习记录（原文 + 导入前分析）。 */
+private data class LearningSnapshot(
+    val text: String,
+    val analysis: WordLearningStore.ImportAnalysis,
+)
 
 /**
  * 判断选中的文件是不是学习记录，是则整份读出来。
@@ -553,7 +601,7 @@ private fun readLearningSnapshot(context: Context, uri: Uri): LearningSnapshot? 
     val looksLearning = head.any { it.contains(LEARNING_HEADER_MARK) } ||
         head.any { it.startsWith("W\t") || it.startsWith("B\t") }
     if (!looksLearning) return null
-    val stats = WordLearningStore.countSnapshot(text)
-    if (stats.words == 0 && stats.bigrams == 0) return null
-    return LearningSnapshot(stats.words, stats.bigrams, text)
+    val analysis = WordLearningStore.analyzeImport(File(context.filesDir, "learning"), text)
+    if (analysis.fileWords == 0 && analysis.fileBigrams == 0) return null
+    return LearningSnapshot(text, analysis)
 }

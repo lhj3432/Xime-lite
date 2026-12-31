@@ -316,7 +316,9 @@
     <string name="s_daoruciku_jianjie">导入的外部词库，挂到方案后参与候选</string>
     <string name="s_daoruciku_shuoming">支持搜狗、QQ、百度、微软、Fcitx5 等拼音词库；导入后生成派生词库，不改动原方案词典；选中「备份词库」导出的学习记录（.tsv）会转去合并学习数据</string>
     <string name="s_xuexijilu_daoru">导入学习记录？</string>
-    <string name="s_xuexijilu_daoru_shuoming">这是「备份词库」导出的学习记录：%1$s 个词 / %2$s 条搭配。将合并到当前记录（同词取较大次数），不会覆盖本机更新的数据。</string>
+    <string name="s_xuexijilu_daoru_shuoming">「备份词库」导出的学习记录：%1$s 个词 / %2$s 条搭配</string>
+    <string name="s_xuexijilu_daoru_xinzeng">其中新增 %1$s 词 / %2$s 搭配，合并时同词取较大次数</string>
+    <string name="s_xuexijilu_daoru_tongbu">同时把上限调整为 %1$s 词 / 搭配 ×%2$s</string>
     <string name="s_xuexijilu_daoru_wancheng">已合并学习记录：%1$s 词 / %2$s 搭配</string>
     <string name="s_xuexijilu_daoru_wuxinzeng">学习记录已是最新，无新增</string>
     <string name="s_xuexijilu_daoru_shibai">导入学习记录失败</string>
@@ -676,6 +678,10 @@
     <string name="s_jici_jiji_shuoming">任何上屏都记账，权重更高、衰减更慢，上手最快但可能记住错词</string>
     <string name="s_yitaotai_tongji">已淘汰 %1$d 条冷词（上限 %2$d 条）</string>
     <string name="s_cibiaoshangxian">词表上限</string>
+    <string name="s_rongshangxian">容量上限</string>
+    <string name="s_rongshangxian_zhaiyao">%1$s 词 · 搭配 ×%2$s</string>
+    <string name="s_kaiqi">开启</string>
+    <string name="s_lianxiang_zhaiyao">空格联想%1$s · 单次联想%2$s</string>
     <string name="s_yonghuciku_miantaotai">用户词库免淘汰</string>
     <string name="s_yonghuciku_miantaotai_shuoming">自己加的词语不参与冷词裁剪</string>
     <string name="s_cibiaoshangxian_jianjie">超过上限时按「使用次数 × 最近使用」淘汰冷词</string>

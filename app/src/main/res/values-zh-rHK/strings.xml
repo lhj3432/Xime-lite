@@ -646,6 +646,10 @@
     <string name="s_baocun_60miao_shuoming">更省電；異常退出時最多丟一分鐘的學習</string>
     <string name="s_yitaotai_tongji">已淘汰 %1$d 條冷詞（上限 %2$d 條）</string>
     <string name="s_cibiaoshangxian">詞表上限</string>
+    <string name="s_rongshangxian">容量上限</string>
+    <string name="s_rongshangxian_zhaiyao">%1$s 詞 · 搭配 ×%2$s</string>
+    <string name="s_kaiqi">開啟</string>
+    <string name="s_lianxiang_zhaiyao">空格聯想%1$s · 單次聯想%2$s</string>
     <string name="s_cibiaoshangxian_jianjie">超過上限時按「使用次數 × 最近使用」淘汰冷詞</string>
     <string name="s_cibiao_dangqian">目前 %1$s / %2$s 條</string>
     <string name="s_cibiao_tiao">%1$s 條</string>

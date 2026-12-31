@@ -5,6 +5,7 @@ import android.util.Log
 import com.kingzcheung.xime.R
 import com.kingzcheung.xime.i18n.tr
 import com.kingzcheung.xime.learning.WordLearningStore
+import com.kingzcheung.xime.settings.SettingsPreferences
 import com.kingzcheung.xime.settings.DictEntry
 import com.kingzcheung.xime.settings.DictionaryHelper
 import com.kingzcheung.xime.settings.RimeExportManager
@@ -78,13 +79,28 @@ object DictExportManager {
         return "Xime学习库-$stamp.tsv"
     }
 
-    /** 学习库导出文件头（读取端会跳过没有制表符的行，原样当 learning.tsv 也能用）。 */
-    internal fun learningHeader(now: Long, words: Int, bigrams: Int): String = buildString {
+    /**
+     * 学习库导出文件头。
+     *
+     * 除给人看的说明，另有 `learning-max-words` / `learning-bigrams-per-word` 两行机读元数据：
+     * 换机恢复时据此提示「这份记录按 1 万词 / ×12 学的，是否同步调整上限」，
+     * 避免上限口径不同导致恢复后立刻被裁。
+     */
+    internal fun learningHeader(
+        now: Long,
+        words: Int,
+        bigrams: Int,
+        maxWords: Int,
+        bigramsPerWord: Int,
+    ): String = buildString {
         append("# Xime 本地学习记录（词频 + 相邻搭配）\n")
         append("# 生成时间：")
         append(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now)))
         append('\n')
         append("# 规模：$words 个词 / $bigrams 条搭配\n")
+        append("# 当时的容量上限：$maxWords 词 / 搭配 ×$bigramsPerWord\n")
+        append("# learning-max-words: $maxWords\n")
+        append("# learning-bigrams-per-word: $bigramsPerWord\n")
         append("# 行格式：W 词 次数 最近使用毫秒；B 前词 后词 次数；T 累计淘汰数（制表符分列）\n")
     }
 
@@ -285,7 +301,11 @@ object DictExportManager {
         var learningFileName: String? = null
         if (learningBody != null) {
             val name = learningFileName(now)
-            val header = learningHeader(now, learningStats.words, learningStats.bigrams)
+            val maxWords = runCatching { SettingsPreferences.getLearningMaxWords(context) }
+                .getOrDefault(WordLearningStore.DEFAULT_MAX_WORDS)
+            val perWord = runCatching { SettingsPreferences.getLearningBigramsPerWord(context) }
+                .getOrDefault(WordLearningStore.DEFAULT_BIGRAMS_PER_WORD)
+            val header = learningHeader(now, learningStats.words, learningStats.bigrams, maxWords, perWord)
             val temp = File(context.cacheDir, name)
             try {
                 temp.writeText(header + learningBody, Charsets.UTF_8)
