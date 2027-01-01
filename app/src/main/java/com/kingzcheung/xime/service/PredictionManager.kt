@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import com.kingzcheung.xime.association.AssociationService
 import com.kingzcheung.xime.learning.ChineseTokenizer
+import com.kingzcheung.xime.learning.GeneralLexicon
 import com.kingzcheung.xime.learning.LearningLookup
 import com.kingzcheung.xime.learning.LearningProfile
 import com.kingzcheung.xime.learning.WordLearningStore
@@ -181,6 +182,18 @@ class PredictionManager(
             } catch (t: Throwable) {
                 FileLogger.e(TAG, "Failed to initialize association service: ${t.message}")
             }
+            // 通用词库有 10 万行、建索引要一百多毫秒：在服务启动时预热，
+            // 别让第一次联想等它（等不到就先只给学习库的搭配）。
+            try {
+                if (runCatching { SettingsPreferences.isGeneralAssociationEnabled(context) }
+                        .getOrDefault(true)
+                ) {
+                    GeneralLexicon.ensureLoaded(context)
+                    FileLogger.i(TAG, "General lexicon ready=${GeneralLexicon.isReady()}")
+                }
+            } catch (t: Throwable) {
+                FileLogger.w(TAG, "Failed to load general lexicon: ${t.message}")
+            }
         }
     }
 
@@ -321,18 +334,45 @@ class PredictionManager(
         }
         val generation = ++predictionGeneration
         serviceScope.launch(Dispatchers.Default) {
-            val next = try {
-                learningStore.nextWords(tail, profile.associationLimit)
+            val limit = profile.associationLimit
+            val learned = try {
+                learningStore.nextWords(tail, limit)
             } catch (e: Exception) {
                 Log.e(TAG, "Chinese association failed", e)
                 emptyList()
             }
+            val next = mergeWithGeneral(tail, learned, limit)
             withContext(Dispatchers.Main) {
                 // 迟到的结果（上下文已变）直接丢弃；空结果也要清空联想位，
                 // 否则上一轮的联想词会一直挂在候选栏右边（换应用/换话题后尤其明显）。
                 if (generation == predictionGeneration) onPredictionResult(next)
             }
         }
+    }
+
+    /**
+     * 用内置词库补足联想位：学习库的搭配在前（个人顺序更准），通用词在后补齐。
+     *
+     * 关掉「通用词联想」或词库还没建好索引时就只用学习库，此时行为与旧版一致。
+     */
+    private fun mergeWithGeneral(tail: String, learned: List<String>, limit: Int): List<String> {
+        if (learned.size >= limit) return learned
+        val enabled = runCatching { SettingsPreferences.isGeneralAssociationEnabled(context) }
+            .getOrDefault(true)
+        if (!enabled) return learned
+        GeneralLexicon.ensureLoaded(context)
+        if (!GeneralLexicon.isReady()) return learned
+        val general = runCatching {
+            GeneralLexicon.nextCandidates(tail, limit - learned.size)
+        }.getOrDefault(emptyList())
+        if (general.isEmpty()) return learned
+        val out = ArrayList<String>(limit)
+        out.addAll(learned)
+        for (word in general) {
+            if (out.size >= limit) break
+            if (word !in out) out.add(word)
+        }
+        return out
     }
 
     /**

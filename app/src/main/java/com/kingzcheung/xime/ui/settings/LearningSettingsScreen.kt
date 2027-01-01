@@ -82,6 +82,12 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                 .getOrDefault(false)
         )
     }
+    var generalAssociation by remember {
+        mutableStateOf(
+            runCatching { SettingsPreferences.isGeneralAssociationEnabled(context) }
+                .getOrDefault(true)
+        )
+    }
     val learningDir = remember { File(context.filesDir, "learning") }
     // 统计必须在 IO 线程算：满量学习库是 5000 词条 + 4 万搭配，
     // 在组合期同步扫文件会卡住首帧。null 表示「还没算出来」。
@@ -281,7 +287,8 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                     summary = tr(
                         R.string.s_lianxiang_zhaiyao,
                         onOffText(spaceCommit),
-                        onOffText(singleAssociation)
+                        onOffText(singleAssociation),
+                        onOffText(generalAssociation)
                     ),
                     expanded = associationExpanded,
                     onToggle = { associationExpanded = !associationExpanded },
@@ -303,6 +310,18 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                         onCheckedChange = {
                             singleAssociation = it
                             runCatching { SettingsPreferences.setAssociationSingleMode(context, it) }
+                        }
+                    )
+                    SettingsRowDivider()
+                    LearningSwitchRow(
+                        title = tr(R.string.s_tongyong_lianxiang),
+                        subtitle = tr(R.string.s_tongyong_lianxiang_shuoming),
+                        checked = generalAssociation,
+                        onCheckedChange = {
+                            generalAssociation = it
+                            runCatching {
+                                SettingsPreferences.setGeneralAssociationEnabled(context, it)
+                            }
                         }
                     )
                 }

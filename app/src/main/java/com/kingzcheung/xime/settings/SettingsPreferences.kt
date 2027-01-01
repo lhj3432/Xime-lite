@@ -43,6 +43,9 @@ object SettingsPreferences {
     /** 用户词库词条是否免于学习库冷词淘汰（默认开）。 */
     private const val KEY_LEARNING_PROTECT_USERDICT = "learning_protect_userdict"
 
+    /** 通用词联想：学习库没有搭配时，用内置词库补接续词。 */
+    private const val KEY_LEARNING_GENERAL_ASSOC = "learning_general_assoc"
+
     /** 学习库落盘默认空闲间隔（秒），与 [com.kingzcheung.xime.learning.WordLearningStore.DEFAULT_SAVE_IDLE_MS] 对齐。 */
     const val DEFAULT_LEARNING_SAVE_IDLE_SEC = 30
     
@@ -451,6 +454,14 @@ object SettingsPreferences {
 
     fun setUserDictProtectionEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_LEARNING_PROTECT_USERDICT, enabled).apply()
+    }
+
+    /** 通用词联想：默认开启，关掉后联想只吃学习库的搭配。 */
+    fun isGeneralAssociationEnabled(context: Context): Boolean =
+        getPrefs(context).getBoolean(KEY_LEARNING_GENERAL_ASSOC, true)
+
+    fun setGeneralAssociationEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_LEARNING_GENERAL_ASSOC, enabled).apply()
     }
 
     fun setLearningSaveIdleSec(context: Context, seconds: Int) {

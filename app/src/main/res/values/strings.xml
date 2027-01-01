@@ -681,7 +681,9 @@
     <string name="s_rongshangxian">容量上限</string>
     <string name="s_rongshangxian_zhaiyao">%1$s 词 · 搭配 ×%2$s</string>
     <string name="s_kaiqi">开启</string>
-    <string name="s_lianxiang_zhaiyao">空格联想%1$s · 单次联想%2$s</string>
+    <string name="s_lianxiang_zhaiyao">空格%1$s · 单次%2$s · 通用%3$s</string>
+    <string name="s_tongyong_lianxiang">通用词联想</string>
+    <string name="s_tongyong_lianxiang_shuoming">学习记录不足时用内置词库补接续词（今天→天气、输入→输入法）</string>
     <string name="s_yonghuciku_miantaotai">用户词库免淘汰</string>
     <string name="s_yonghuciku_miantaotai_shuoming">自己加的词语不参与冷词裁剪</string>
     <string name="s_cibiaoshangxian_jianjie">超过上限时按「使用次数 × 最近使用」淘汰冷词</string>
