@@ -80,11 +80,11 @@ object ExpandedCandidatePager {
     }
 
     /**
-     * 展开页联想词的起始偏移：纯联想态下，候选栏已经显示出来的联想词不在展开页重复；
+     * 展开页联想词的起始偏移：候选栏已经显示出来的联想词不在展开页重复；
      * 栏内一条都没显示、或已全部显示完时从 0 开始（免得展开出一张空页）。
      */
-    fun associationSkip(singleAssociationMode: Boolean, shownInBar: Int, total: Int): Int =
-        if (singleAssociationMode && shownInBar in 1 until total) shownInBar else 0
+    fun associationSkip(shownInBar: Int, total: Int): Int =
+        if (shownInBar in 1 until total) shownInBar else 0
 
     /**
      * 过滤后的全局索引列表。

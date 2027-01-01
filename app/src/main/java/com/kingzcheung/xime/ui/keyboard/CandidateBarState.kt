@@ -6,13 +6,13 @@ sealed interface CandidateBarState {
 
     data object Idle : CandidateBarState
 
+    /** 打字态：只放引擎候选。联想词不在这里出现——上屏后才由 [AssociationOnly] 显示。 */
     data class ChineseCandidates(
         val candidates: List<String> = emptyList(),
         val comments: List<String> = emptyList(),
         val inputText: String = "",
         val preeditText: String = "",
         val hasMore: Boolean = false,
-        val associationCandidates: List<String> = emptyList(),
         /** 编码显示串中的光标偏移（字符，-1 = 末尾/不适用），编码编辑光标可视化用。 */
         val preeditCaretPos: Int = -1,
     ) : CandidateBarState
@@ -76,7 +76,6 @@ sealed interface CandidateBarState {
                         inputText = inputText,
                         preeditText = preeditText,
                         hasMore = hasCandidates && hasNextPage,
-                        associationCandidates = associationCandidates,
                         preeditCaretPos = preeditCaretPos,
                     )
                 !isComposing && !hasInput && hasAssociations && !hasCandidates ->

@@ -570,12 +570,16 @@ fun KeyboardView(
                 // 展开页只有一条流：引擎候选在前、联想词紧随其后，按字符当量一次分行。
                 // 此前联想词是列表末尾单挂的一段（自带分隔线与独立 FlexRow），与候选
                 // 分属两套排布；合并后展开页与候选栏看到的是同一份顺序
-                val assocForPage = candidateState.value.associationCandidates
+                // 联想词只在上屏后出现（候选栏同理）：打字态展开页只有引擎候选
+                val assocForPage = if (candidateBarState is CandidateBarState.AssociationOnly) {
+                    candidateState.value.associationCandidates
+                } else {
+                    emptyList()
+                }
                 // 纯联想态：栏里已经显示出来的联想词不再在展开页重复一遍（展开页只补
                 // 栏内放不下的）。若栏内一条都没显示或已全部显示，则照常全量展示，
                 // 免得展开出一张空页
                 val assocSkip = ExpandedCandidatePager.associationSkip(
-                    singleAssociationMode = candidateBarState is CandidateBarState.AssociationOnly,
                     shownInBar = assocShownInBar,
                     total = assocForPage.size,
                 )

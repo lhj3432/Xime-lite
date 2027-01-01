@@ -122,8 +122,8 @@ internal data class AssociationFit(
 )
 
 /**
- * 按剩余宽度给联想词落位：能塞几条塞几条，塞不下的置 [AssociationFit.truncated]
- * （由右侧展开按钮兜底，展开页里联想词与候选同流，一个都不丢）。
+ * 按整行宽度给联想词落位（联想词整行独占，不与候选同排）：能塞几条塞几条，
+ * 塞不下的置 [AssociationFit.truncated]，由右侧展开按钮兜底。
  *
  * [moreSlotPx] 是展开箭头的槽位宽：只有**确实塞不下**时才从可用宽度里扣掉它——
  * 一条都截断不了就不扣，整行宽度全给联想词，右侧不留空位。
@@ -131,22 +131,18 @@ internal data class AssociationFit(
  */
 internal fun fitAssociation(
     associations: List<String>,
-    hasCandidates: Boolean,
     measureText: (String) -> Float,
-    candidateWidthPx: Float,
     rowWidthPx: Float,
     itemPaddingPx: Float,
     spacingPx: Float,
-    dividerPx: Float,
     moreSlotPx: Float = 0f,
 ): AssociationFit {
     fun fitWithin(widthPx: Float): AssociationFit {
-        val available = if (hasCandidates) widthPx - candidateWidthPx - dividerPx else widthPx
         var used = 0f
         val shown = mutableListOf<String>()
         for (word in associations) {
             val width = measureText(word) + itemPaddingPx + if (shown.isEmpty()) 0f else spacingPx
-            if (used + width <= available) {
+            if (used + width <= widthPx) {
                 used += width
                 shown += word
             } else {
@@ -256,7 +252,6 @@ fun CandidateBar(
     }
     // 整行可用内容宽（屏宽减去左右各 8dp 边距）
     val rowWidthPx = screenWidthPx - rowPaddingPx
-    val dividerWidthPx = with(density) { 9.dp.toPx() }
 
     when (val s = state) {
         is CandidateBarState.Idle -> {
@@ -267,36 +262,13 @@ fun CandidateBar(
         }
         is CandidateBarState.ChineseCandidates -> {
             val taken = s.candidates.take(20)
-            // 候选栏按设置的"每页候选词数"显示引擎当前页，可左右滑动查看放不下的候选
-            val candidateEntries = taken.mapIndexed { index, text ->
+            // 打字态只排引擎候选（联想词上屏后才出现），候选栏按设置的"每页候选词数"
+            // 显示引擎当前页，放不下的靠横滑 / 展开页
+            displayEntries = taken.mapIndexed { index, text ->
                 CandidateBarEntry(text = text, candidateIndex = index)
             }
-            // 候选自己溢出（可横滑 / 还有下一页）时展开箭头一定要出现，槽位先扣掉；
-            // 否则交给 fitAssociation 两段式判断，塞得下就不扣
-            val candidateOverflow = s.hasMore || candidateListState.canScrollForward
-            val fit = remember(
-                s.associationCandidates, taken, s.inputText, textMeasurer,
-                candidateTextSize, candidateOverflow
-            ) {
-                fitAssociation(
-                    associations = s.associationCandidates,
-                    hasCandidates = taken.isNotEmpty(),
-                    measureText = measureWordWidth,
-                    candidateWidthPx = taken.sumOf { it ->
-                        measureWordWidth(it).toDouble() + itemPaddingPx
-                    }.toFloat(),
-                    rowWidthPx = if (candidateOverflow) rowWidthPx - moreSlotPx else rowWidthPx,
-                    itemPaddingPx = itemPaddingPx,
-                    spacingPx = spacingPx,
-                    dividerPx = dividerWidthPx,
-                    moreSlotPx = moreSlotPx,
-                )
-            }
-            displayEntries = candidateEntries + fit.shown.mapIndexed { index, text ->
-                CandidateBarEntry(text = text, associationIndex = index)
-            }
-            associationTruncated = fit.truncated
-            hasAnyMore = s.hasMore || candidateListState.canScrollForward || fit.truncated
+            associationTruncated = false
+            hasAnyMore = s.hasMore || candidateListState.canScrollForward
             showLeftIcon = false
         }
         is CandidateBarState.AssociationOnly -> {
@@ -305,13 +277,10 @@ fun CandidateBar(
             val fit = remember(s.candidates, textMeasurer, candidateTextSize) {
                 fitAssociation(
                     associations = s.candidates,
-                    hasCandidates = false,
                     measureText = measureWordWidth,
-                    candidateWidthPx = 0f,
                     rowWidthPx = rowWidthPx,
                     itemPaddingPx = itemPaddingPx,
                     spacingPx = spacingPx,
-                    dividerPx = dividerWidthPx,
                     moreSlotPx = moreSlotPx,
                 )
             }
@@ -496,21 +465,9 @@ fun CandidateBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // 一条列表装完候选与联想词：联想词就是紧跟候选的条目，不再单开一段
-                itemsIndexed(displayEntries, key = { index, _ -> index }) { index, entry ->
+                itemsIndexed(displayEntries, key = { index, _ -> index }) { _, entry ->
                     val assocState = state as? CandidateBarState.AssociationOnly
-                    // 联想词的起点：左侧有打字候选时插 1dp 竖线做分界（纯联想态不画，
-                    // 否则竖线孤悬在最左缘）
-                    val startsAssociation = entry.associationIndex == 0 && index > 0
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (startsAssociation) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(horizontal = 4.dp)
-                                    .width(1.dp)
-                                    .height(20.dp)
-                                    .background(visuals.dividerColor.copy(alpha = 0.5f))
-                            )
-                        }
                         val imageItem = entry.image
                         if (imageItem != null) {
                             // 图片候选：Gboard 风格芯片（圆角矩形底 + 圆形缩略图 + "图片"）
