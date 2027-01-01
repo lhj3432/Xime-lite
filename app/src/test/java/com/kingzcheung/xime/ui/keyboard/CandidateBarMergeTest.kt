@@ -70,6 +70,23 @@ class CandidateBarMergeTest {
         assertFalse(result.truncated)
     }
 
+    @Test
+    fun `纯联想态不扣分隔线宽度`() {
+        // 单条"法"= 10+8 = 18；行宽 20 → 放得下。若误按有候选口径扣掉 9px 分隔线
+        // （可用只剩 11）就会判成截断——纯联想态没有分界线，不该占宽度
+        val result = fit(listOf("法"), hasCandidates = false, 0f, 20f)
+        assertEquals(listOf("法"), result.shown)
+        assertFalse(result.truncated)
+    }
+
+    @Test
+    fun `纯联想态超出宽度时截断并亮起展开箭头`() {
+        val words = (1..6).map { "联想$it" } // 每条 3 字 → 30+8 = 38
+        val result = fit(words, hasCandidates = false, 0f, 100f)
+        assertEquals(2, result.shown.size)
+        assertTrue(result.truncated)
+    }
+
     // ── 展开页：候选与联想词同一条流 ──
 
     @Test

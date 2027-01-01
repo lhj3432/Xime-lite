@@ -2,7 +2,6 @@ package com.kingzcheung.xime.ui.keyboard
 
 import com.kingzcheung.xime.i18n.tr
 
-import com.kingzcheung.xime.service.PredictionManager
 import android.annotation.SuppressLint
 import android.view.WindowManager
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -234,6 +233,17 @@ fun CandidateBar(
     val showInputTextRow: Boolean
     val showLeftIcon: Boolean
 
+    // 候选与联想共用的落位口径：词宽按当前候选字号实测，行宽 = 屏宽 − 左侧预留 − 右侧按钮组。
+    // 打字态（候选 + 联想同排）与纯联想态（只有联想词）用同一套算法，避免两处各算一套。
+    val measureWordWidth: (String) -> Float = { text ->
+        textMeasurer.measure(
+            text = AnnotatedString(text),
+            style = TextStyle(fontSize = candidateTextSize.sp)
+        ).size.width.toFloat()
+    }
+    val rowWidthPx = screenWidthPx - with(density) { rowPaddingPx + 32.dp.toPx() } - rightSidePx
+    val dividerWidthPx = with(density) { 9.dp.toPx() }
+
     when (val s = state) {
         is CandidateBarState.Idle -> {
             displayEntries = emptyList()
@@ -247,26 +257,18 @@ fun CandidateBar(
             val candidateEntries = taken.mapIndexed { index, text ->
                 CandidateBarEntry(text = text, candidateIndex = index)
             }
-            val fit = remember(s.associationCandidates, taken, s.inputText, textMeasurer) {
+            val fit = remember(s.associationCandidates, taken, s.inputText, textMeasurer, candidateTextSize) {
                 fitAssociation(
                     associations = s.associationCandidates,
                     hasCandidates = taken.isNotEmpty(),
-                    measureText = { text ->
-                        textMeasurer.measure(
-                            text = AnnotatedString(text),
-                            style = TextStyle(fontSize = candidateTextSize.sp)
-                        ).size.width.toFloat()
-                    },
-                    candidateWidthPx = taken.sumOf { c ->
-                        textMeasurer.measure(
-                            text = AnnotatedString(c),
-                            style = TextStyle(fontSize = candidateTextSize.sp)
-                        ).size.width.toDouble() + itemPaddingPx
+                    measureText = measureWordWidth,
+                    candidateWidthPx = taken.sumOf { it ->
+                        measureWordWidth(it).toDouble() + itemPaddingPx
                     }.toFloat(),
-                    rowWidthPx = screenWidthPx - with(density) { rowPaddingPx + 32.dp.toPx() } - rightSidePx,
+                    rowWidthPx = rowWidthPx,
                     itemPaddingPx = itemPaddingPx,
                     spacingPx = spacingPx,
-                    dividerPx = with(density) { 9.dp.toPx() },
+                    dividerPx = dividerWidthPx,
                 )
             }
             displayEntries = candidateEntries + fit.shown.mapIndexed { index, text ->
@@ -277,12 +279,25 @@ fun CandidateBar(
             showLeftIcon = false
         }
         is CandidateBarState.AssociationOnly -> {
-            val shown = s.candidates.take(PredictionManager.MAX_ASSOCIATION_COUNT)
-            displayEntries = shown.mapIndexed { index, text ->
+            // 纯联想态（编码已上屏、只剩联想词）：与打字态同一套落位——放得下的直接显示，
+            // 放不下的收进展开页，右侧同样亮起展开箭头，不再靠横滑去找后半截
+            val fit = remember(s.candidates, textMeasurer, candidateTextSize) {
+                fitAssociation(
+                    associations = s.candidates,
+                    hasCandidates = false,
+                    measureText = measureWordWidth,
+                    candidateWidthPx = 0f,
+                    rowWidthPx = rowWidthPx,
+                    itemPaddingPx = itemPaddingPx,
+                    spacingPx = spacingPx,
+                    dividerPx = dividerWidthPx,
+                )
+            }
+            displayEntries = fit.shown.mapIndexed { index, text ->
                 CandidateBarEntry(text = text, associationIndex = index)
             }
-            associationTruncated = s.candidates.size > shown.size
-            hasAnyMore = s.hasMore || associationTruncated
+            associationTruncated = fit.truncated
+            hasAnyMore = s.hasMore || fit.truncated
             showLeftIcon = false
         }
         is CandidateBarState.EnglishCandidates -> {
