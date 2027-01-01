@@ -9,6 +9,7 @@ import android.util.Log
 import com.kingzcheung.xime.association.AssociationService
 import com.kingzcheung.xime.learning.ChineseTokenizer
 import com.kingzcheung.xime.learning.GeneralLexicon
+import com.kingzcheung.xime.learning.GeneralRanker
 import com.kingzcheung.xime.learning.LearningLookup
 import com.kingzcheung.xime.learning.LearningProfile
 import com.kingzcheung.xime.learning.WordLearningStore
@@ -50,6 +51,9 @@ class PredictionManager(
          * 去设置页改档位更省心；退出省电模式自动回到用户自己选的档位。
          */
         private const val POWER_SAVE_MIN_IDLE_MS = 60_000L
+
+        /** 通用词候选池 = 需要条数 × 该倍数：留出重排空间，又不白算太多。 */
+        private const val GENERAL_POOL_FACTOR = 3
     }
 
     private val recordLock = Any()
@@ -356,15 +360,21 @@ class PredictionManager(
      * 关掉「通用词联想」或词库还没建好索引时就只用学习库，此时行为与旧版一致。
      */
     private fun mergeWithGeneral(tail: String, learned: List<String>, limit: Int): List<String> {
-        if (learned.size >= limit) return learned
+        val need = limit - learned.size
+        if (need <= 0) return learned
         val enabled = runCatching { SettingsPreferences.isGeneralAssociationEnabled(context) }
             .getOrDefault(true)
         if (!enabled) return learned
         GeneralLexicon.ensureLoaded(context)
         if (!GeneralLexicon.isReady()) return learned
-        val general = runCatching {
-            GeneralLexicon.nextCandidates(tail, limit - learned.size)
+        // 先拿一个更大的池子，再按个人词频重排：词库顺序是通用频率，个人习惯要盖得住它
+        val pool = runCatching {
+            GeneralLexicon.nextCandidates(tail, need * GENERAL_POOL_FACTOR)
         }.getOrDefault(emptyList())
+        if (pool.isEmpty()) return learned
+        val general = GeneralRanker.rank(pool, need) { word ->
+            runCatching { learningStore.stat(word)?.count ?: 0f }.getOrDefault(0f)
+        }
         if (general.isEmpty()) return learned
         val out = ArrayList<String>(limit)
         out.addAll(learned)

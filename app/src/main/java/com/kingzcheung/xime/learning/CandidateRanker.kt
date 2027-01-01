@@ -10,7 +10,8 @@ import kotlin.math.pow
  * 信号三项（与设置档位无关，档位只调幅度/门槛）：
  * 1. 词频：ln(1+权重)，抵消长词天然低频；
  * 2. 最近使用：半衰期衰减，越近用过的词越靠前，久不用自动回落；
- * 3. 上下文搭配：上一词 → 候选词的条件概率（bigram / prev 总数），自然语言搭配优先。
+ * 3. 上下文搭配：上一词 → 候选词的条件概率（bigram / prev 总数），自然语言搭配优先；
+ *    没有搭配记录但有内置词库的接续证据（今天 → 天气）时给一个弱化版本，让他们也能参与排序。
  * 惩罚项：单字略降（避免单字挤掉多字词）、超长词按字数递减（避免长词霸榜）。
  *
  * 安全边界：只允许向[上]移动，最多 [LearningProfile.maxPromotion] 位，且分差要过阈值，
@@ -27,6 +28,14 @@ object CandidateRanker {
     private const val FREQ_WEIGHT = 0.55f
     private const val RECENCY_WEIGHT = 0.38f
     private const val CONTEXT_WEIGHT = 0.85f
+
+    /**
+     * 通用词库接续证据的上下文权重（[CONTEXT_WEIGHT] 的约 1/3）。
+     *
+     * 词库只说明「这个词能接在前词后面」，不如个人搭配说明「这个人常这么接」，
+     * 权重压低，只够在小范围内把候选往前挪一点，不会压过引擎首选。
+     */
+    private const val GENERAL_CONTEXT_WEIGHT = 0.30f
     private const val SINGLE_CHAR_PENALTY = 0.10f
     private const val LONG_WORD_PENALTY_PER_CHAR = 0.09f
 
@@ -36,6 +45,7 @@ object CandidateRanker {
      * 单个候选的学习得分（不含引擎位次先验）。
      *
      * @param prev 上一词（空串表示无上下文）
+     * @param generalContinues 内置词库是否认为该词接得上前词（弱上下文证据）
      */
     fun score(
         word: String,
@@ -45,15 +55,17 @@ object CandidateRanker {
         nowMs: Long = System.currentTimeMillis(),
         /** 前词搭配总数；重排时由调用方算一次传进来，避免每个候选都扫一遍整行。 */
         prevTotalHint: Int = -1,
+        generalContinues: Boolean = false,
     ): Float {
         if (lookup == null) return 0f
         val stat = lookup.stat(word)
         val count = stat?.count ?: 0f
         val bigramCount = if (prev.isNotEmpty()) lookup.bigram(prev, word) else 0
-        // 既没记过词也没搭配证据：不参与重排
-        if (count <= 0f && bigramCount <= 0) return 0f
+        val continues = generalContinues && prev.isNotEmpty()
+        // 既没记过词、没搭配证据、也接不上前词：不参与重排
+        if (count <= 0f && bigramCount <= 0 && !continues) return 0f
         // 保守档要求「确认过不止一次」才允许重排
-        if (count < profile.minCountForRanking && bigramCount <= 0) return 0f
+        if (count < profile.minCountForRanking && bigramCount <= 0 && !continues) return 0f
 
         val freq = ln(1.0 + count.toDouble()).toFloat()
         val recency = if (stat != null && stat.lastUsedMs > 0L) {
@@ -74,6 +86,8 @@ object CandidateRanker {
         } else {
             0f
         }
+        // 没有个人搭配、只有词库接续时给固定小分：够过阈值，又压不过个人搭配
+        val generalBoost = if (continues && bigramCount <= 0) GENERAL_CONTEXT_WEIGHT else 0f
 
         val lengthPenalty = if (word.length > 2) {
             LONG_WORD_PENALTY_PER_CHAR * (word.length - 2)
@@ -83,7 +97,7 @@ object CandidateRanker {
         val singlePenalty = if (word.length == 1) SINGLE_CHAR_PENALTY else 0f
 
         return FREQ_WEIGHT * freq + RECENCY_WEIGHT * recency +
-            CONTEXT_WEIGHT * context - lengthPenalty - singlePenalty
+            CONTEXT_WEIGHT * context + generalBoost - lengthPenalty - singlePenalty
     }
 
     /**
@@ -103,6 +117,8 @@ object CandidateRanker {
         prev: String = lookup?.lastToken ?: "",
         nowMs: Long = System.currentTimeMillis(),
         pinFirst: Boolean = false,
+        /** 内置词库接续判定；不传则只用学习库（老行为）。 */
+        continues: (String) -> Boolean = { false },
     ): List<Int> {
         val size = candidates.size
         if (size < 2 || lookup == null) return candidates.indices.toList()
@@ -112,7 +128,8 @@ object CandidateRanker {
         // 前词搭配总数与候选无关：整轮只求一次（一次等于扫一整行 + 加锁）
         val prevTotal = if (prev.isEmpty()) 0 else lookup.prevTotal(prev)
         val scores = FloatArray(size) {
-            score(candidates[it], lookup, prev, profile, nowMs, prevTotal)
+            val word = candidates[it]
+            score(word, lookup, prev, profile, nowMs, prevTotal, continues(word))
         }
 
         for (i in (if (pinFirst) 1 else 0) until size - 1) {

@@ -47,6 +47,36 @@ class CandidateRankerTest {
     }
 
     @Test
+    fun `接续证据在没有学习记录时也能上移候选`() {
+        val store = store()
+        val texts = listOf("会议", "天气", "天空")
+
+        val order = CandidateRanker.rankOrder(
+            candidates = texts,
+            lookup = store,
+            profile = LearningProfile.BALANCED,
+            prev = "今天",
+            continues = { it == "天气" },
+        )
+        assertEquals("词库说「天气」接得上「今天」，应被提前", "天气", texts[order[0]])
+    }
+
+    @Test
+    fun `没有接续证据时保持引擎原序`() {
+        val store = store()
+        val texts = listOf("会议", "天气")
+
+        val order = CandidateRanker.rankOrder(
+            candidates = texts,
+            lookup = store,
+            profile = LearningProfile.BALANCED,
+            prev = "今天",
+            continues = { false },
+        )
+        assertEquals(texts.indices.toList(), order)
+    }
+
+    @Test
     fun `上文搭配能压过单纯的词频`() {
         val store = store()
         repeat(2) {

@@ -2,6 +2,7 @@ package com.kingzcheung.xime.service
 
 import com.kingzcheung.xime.learning.CandidateRanker
 import com.kingzcheung.xime.learning.ChineseTokenizer
+import com.kingzcheung.xime.learning.GeneralLexicon
 import com.kingzcheung.xime.rime.RimeEngine
 import com.kingzcheung.xime.rime.T9InputController
 import com.kingzcheung.xime.rime.buildT9DisplayState
@@ -75,7 +76,12 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
             } else {
                 lookup.lastToken
             }
-            val key = rankCacheKey(profile.id, isT9, lookup.statVersion, prev, texts, comments)
+            // 通用词库就绪与否会改变接续证据，必须进缓存 key：否则预热完成前算出的顺序
+            // 会一直命中，直到学习数据变动才更新。
+            val generalReady = GeneralLexicon.isReady()
+            val key = rankCacheKey(
+                profile.id, isT9, lookup.statVersion, prev, generalReady, texts, comments
+            )
             if (key != null) {
                 synchronized(rankCache) { rankCache[key] }?.let { return@runCatching it }
             }
@@ -87,6 +93,8 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
                 // 九键首选位固定：空格与首选上屏都按引擎第 0 个候选走，
                 // 让学习信号只调整 1..N 位，避免"显示第一、上屏第二"。
                 pinFirst = isT9,
+                // 内置词库的接续证据（今天→天气）：学习库没有搭配时也能参与排序
+                continues = { word -> GeneralLexicon.continues(prev, word) },
             )
             if (key != null) synchronized(rankCache) { rankCache[key] = result }
             result
@@ -106,13 +114,15 @@ internal class ImeSessionController(private val service: XimeInputMethodService)
         isT9: Boolean,
         version: Long,
         prev: String,
+        generalReady: Boolean,
         texts: List<String>,
         comments: List<String>,
     ): String? {
         if (version == 0L) return null
         return buildString(64 + texts.size * 8) {
             append(profileId).append('|').append(if (isT9) "t9" else "full")
-            append('|').append(version).append('|').append(prev)
+            append('|').append(version).append('|').append(if (generalReady) "g1" else "g0")
+            append('|').append(prev)
             texts.forEach { append('|').append(it) }
             comments.forEach { append('|').append(it) }
         }

@@ -56,6 +56,17 @@ class GeneralLexiconTest {
     }
 
     @Test
+    fun `接续判定与候选同源`() {
+        val idx = index
+        assertTrue(GeneralLexicon.continuesIn(idx, "今天", "天气"))
+        assertTrue(GeneralLexicon.continuesIn(idx, "输入", "输入法"))
+        // 前词本身不算接续，单字也不算
+        assertTrue(!GeneralLexicon.continuesIn(idx, "天气", "天气"))
+        assertTrue(!GeneralLexicon.continuesIn(idx, "今天", "会"))
+        assertTrue(!GeneralLexicon.continuesIn(emptyMap(), "今天", "天气"))
+    }
+
+    @Test
     fun `非汉字前缀不影响取末尾汉字`() {
         // 末尾是英文时上游不会调用，这里只保证不会因为取末字越界
         assertEquals(listOf("天天", "天涯"), GeneralLexicon.candidatesFrom(index, "OK今天", 2))

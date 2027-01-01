@@ -122,6 +122,28 @@ object GeneralLexicon {
         return out
     }
 
+    /**
+     * 该词是否为前词的接续词（候选排序用的弱上下文信号）。
+     *
+     * 与 [nextCandidates] 同一判据：末两字（输入→输入法）或末字（今天→天气）开头；
+     * 词库未就绪时一律 false，排序行为与旧版一致。
+     */
+    fun continues(prev: String, word: String): Boolean = continuesIn(index, prev, word)
+
+    /** [continues] 的纯函数版本（索引由调用方给，单测用）。 */
+    internal fun continuesIn(
+        index: Map<String, List<Entry>>,
+        prev: String,
+        word: String,
+    ): Boolean {
+        if (index.isEmpty() || prev.isEmpty() || word.length < MIN_WORD_LEN || word == prev) {
+            return false
+        }
+        val tail2 = lastCodePoints(prev, 2)
+        if (tail2.length == 2 && word.startsWith(tail2)) return true
+        return word.startsWith(lastCodePoints(prev, 1))
+    }
+
     /** 用当前索引给出接续词（词库未就绪时返回空）。 */
     fun nextCandidates(prev: String, limit: Int): List<String> =
         candidatesFrom(index, prev, limit)

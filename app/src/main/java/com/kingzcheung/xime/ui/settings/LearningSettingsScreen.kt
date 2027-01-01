@@ -5,9 +5,12 @@ import com.kingzcheung.xime.R
 import com.kingzcheung.xime.i18n.tr
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -28,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -173,11 +178,8 @@ fun LearningSettingsContent(onBack: () -> Unit) {
         )
     }
 
-    // 各分区默认折叠：一屏能看全所有当前取值，只有真要改的那组才展开
-    var profileExpanded by remember { mutableStateOf(false) }
-    var associationExpanded by remember { mutableStateOf(false) }
-    var saveIdleExpanded by remember { mutableStateOf(false) }
-    var limitsExpanded by remember { mutableStateOf(false) }
+    // 选择项不再就地铺开：一行一个入口，点开底部面板再选，页面始终能一屏看完
+    var openPanel by remember { mutableStateOf(LearningPanel.NONE) }
 
     // 写偏好 + 立即推给运行中的输入法（会顺带按新上限裁剪），统计随即重算，界面数字与上限同步
     val applyMaxWords: (Int) -> Unit = { raw ->
@@ -258,31 +260,15 @@ fun LearningSettingsContent(onBack: () -> Unit) {
             }
 
             item {
-                CollapsibleSettingsSection(
+                SettingsEntrySection(
                     title = tr(R.string.s_zidongjici_qiangdu),
                     summary = learningProfileTitle(profile),
-                    expanded = profileExpanded,
-                    onToggle = { profileExpanded = !profileExpanded },
-                ) {
-                    LearningProfile.all.forEachIndexed { index, option ->
-                        LearningProfileOptionRow(
-                            title = learningProfileTitle(option),
-                            subtitle = learningProfileSubtitle(option),
-                            selected = option == profile,
-                            onClick = {
-                                profile = option
-                                runCatching { SettingsPreferences.setLearningProfile(context, option) }
-                            }
-                        )
-                        if (index != LearningProfile.all.lastIndex) {
-                            SettingsRowDivider()
-                        }
-                    }
-                }
+                    onClick = { openPanel = LearningPanel.PROFILE },
+                )
             }
 
             item {
-                CollapsibleSettingsSection(
+                SettingsEntrySection(
                     title = tr(R.string.s_lianxiangxingwei),
                     summary = tr(
                         R.string.s_lianxiang_zhaiyao,
@@ -290,187 +276,29 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                         onOffText(singleAssociation),
                         onOffText(generalAssociation)
                     ),
-                    expanded = associationExpanded,
-                    onToggle = { associationExpanded = !associationExpanded },
-                ) {
-                    LearningSwitchRow(
-                        title = tr(R.string.s_konggelianxiangci),
-                        subtitle = tr(R.string.s_konggelianxiangci_shuoming),
-                        checked = spaceCommit,
-                        onCheckedChange = {
-                            spaceCommit = it
-                            runCatching { SettingsPreferences.setSpaceCommitAssociationEnabled(context, it) }
-                        }
-                    )
-                    SettingsRowDivider()
-                    LearningSwitchRow(
-                        title = tr(R.string.s_dancilianxiang),
-                        subtitle = tr(R.string.s_dancilianxiang_shuoming),
-                        checked = singleAssociation,
-                        onCheckedChange = {
-                            singleAssociation = it
-                            runCatching { SettingsPreferences.setAssociationSingleMode(context, it) }
-                        }
-                    )
-                    SettingsRowDivider()
-                    LearningSwitchRow(
-                        title = tr(R.string.s_tongyong_lianxiang),
-                        subtitle = tr(R.string.s_tongyong_lianxiang_shuoming),
-                        checked = generalAssociation,
-                        onCheckedChange = {
-                            generalAssociation = it
-                            runCatching {
-                                SettingsPreferences.setGeneralAssociationEnabled(context, it)
-                            }
-                        }
-                    )
-                }
+                    onClick = { openPanel = LearningPanel.ASSOCIATION },
+                )
             }
 
             item {
-                CollapsibleSettingsSection(
+                SettingsEntrySection(
                     title = tr(R.string.s_baocunshiji),
                     summary = saveIdleTitle(saveIdleSec),
-                    expanded = saveIdleExpanded,
-                    onToggle = { saveIdleExpanded = !saveIdleExpanded },
-                ) {
-                    SAVE_IDLE_OPTIONS.forEachIndexed { index, option ->
-                        LearningProfileOptionRow(
-                            title = saveIdleTitle(option),
-                            subtitle = saveIdleSubtitle(option),
-                            selected = option == saveIdleSec,
-                            onClick = {
-                                saveIdleSec = option
-                                runCatching {
-                                    SettingsPreferences.setLearningSaveIdleSec(context, option)
-                                }
-                            }
-                        )
-                        if (index != SAVE_IDLE_OPTIONS.lastIndex) {
-                            SettingsRowDivider()
-                        }
-                    }
-                    if (powerSaveActive) {
-                        SettingsRowDivider()
-                        Text(
-                            text = tr(R.string.s_shengdianmoshi_tishi),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
-                    }
-                }
+                    onClick = { openPanel = LearningPanel.SAVE_IDLE },
+                )
             }
 
-            // 词表与搭配两套上限本就是同一个「学多少」问题，收进一个折叠组，展开后按子标题分组
+            // 词表与搭配两套上限同属「学多少」，面板里按子标题分区
             item {
-                CollapsibleSettingsSection(
+                SettingsEntrySection(
                     title = tr(R.string.s_rongshangxian),
                     summary = tr(
                         R.string.s_rongshangxian_zhaiyao,
                         maxWords.toString(),
                         bigramsPerWord.toString()
                     ),
-                    expanded = limitsExpanded,
-                    onToggle = { limitsExpanded = !limitsExpanded },
-                ) {
-                    Text(
-                        text = tr(R.string.s_cibiao_dangqian, statsSnapshot.words, maxWords),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    Text(
-                        text = tr(
-                            R.string.s_cibiao_dapei,
-                            WordLearningStore.bigramCapFor(maxWords, bigramsPerWord).toString(),
-                            bigramsPerWord.toString()
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    Text(
-                        text = tr(R.string.s_cibiaoshangxian_jianjie),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    // 用量压到上限 95% 时提前提醒：等到真开始淘汰冷词再说，用户只会觉得「候选变笨了」
-                    if (stats != null && statsSnapshot.words >= maxWords * 0.95f) {
-                        Text(
-                            text = tr(R.string.s_cibiao_jinlin),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                    LimitSubheading(tr(R.string.s_cibiaoshangxian))
-                    MAX_WORD_OPTIONS.forEach { option ->
-                        LearningProfileOptionRow(
-                            title = maxWordsTitle(option),
-                            subtitle = maxWordsSubtitle(option),
-                            selected = maxWords == option,
-                            onClick = { applyMaxWords(option) }
-                        )
-                        SettingsRowDivider()
-                    }
-                    // 自定义优先：预设之外允许输入任意条数，范围与学习库夹取保持一致
-                    LearningProfileOptionRow(
-                        title = tr(R.string.s_cibiao_zidingyi),
-                        subtitle = if (maxWords in MAX_WORD_OPTIONS) {
-                            tr(R.string.s_cibiao_zidingyi_shuoming)
-                        } else {
-                            tr(R.string.s_cibiao_tiao, maxWords)
-                        },
-                        selected = maxWords !in MAX_WORD_OPTIONS,
-                        onClick = {
-                            maxWordsDraft = maxWords.toString()
-                            showMaxWordsDialog = true
-                        }
-                    )
-                    SettingsRowDivider()
-                    LearningSwitchRow(
-                        title = tr(R.string.s_yonghuciku_miantaotai),
-                        subtitle = tr(R.string.s_yonghuciku_miantaotai_shuoming),
-                        checked = protectUserDict,
-                        onCheckedChange = {
-                            protectUserDict = it
-                            runCatching {
-                                SettingsPreferences.setUserDictProtectionEnabled(context, it)
-                            }
-                        }
-                    )
-                    LimitSubheading(tr(R.string.s_dapeishangxian))
-                    Text(
-                        text = tr(R.string.s_dapei_xishu_jianjie),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                    BIGRAM_OPTIONS.forEach { option ->
-                        LearningProfileOptionRow(
-                            title = tr(R.string.s_dapei_xishu_title, option.toString()),
-                            subtitle = bigramsSubtitle(option),
-                            selected = bigramsPerWord == option,
-                            onClick = { applyBigramsPerWord(option) }
-                        )
-                        SettingsRowDivider()
-                    }
-                    LearningProfileOptionRow(
-                        title = tr(R.string.s_dapei_zidingyi),
-                        subtitle = if (bigramsPerWord in BIGRAM_OPTIONS) {
-                            tr(R.string.s_dapei_zidingyi_shuoming)
-                        } else {
-                            tr(R.string.s_dapei_tiao, bigramsPerWord.toString())
-                        },
-                        selected = bigramsPerWord !in BIGRAM_OPTIONS,
-                        onClick = {
-                            bigramsDraft = bigramsPerWord.toString()
-                            showBigramsDialog = true
-                        }
-                    )
-                }
+                    onClick = { openPanel = LearningPanel.LIMITS },
+                )
             }
 
             item {
@@ -570,6 +398,190 @@ fun LearningSettingsContent(onBack: () -> Unit) {
                 })
             }
         }
+    }
+
+    when (openPanel) {
+        LearningPanel.PROFILE -> LearningOptionSheet(
+            title = tr(R.string.s_zidongjici_qiangdu),
+            onDismiss = { openPanel = LearningPanel.NONE },
+        ) {
+            LearningProfile.all.forEachIndexed { index, option ->
+                LearningProfileOptionRow(
+                    title = learningProfileTitle(option),
+                    subtitle = learningProfileSubtitle(option),
+                    selected = option == profile,
+                    onClick = {
+                        profile = option
+                        runCatching { SettingsPreferences.setLearningProfile(context, option) }
+                    }
+                )
+                if (index != LearningProfile.all.lastIndex) SettingsRowDivider()
+            }
+        }
+
+        LearningPanel.ASSOCIATION -> LearningOptionSheet(
+            title = tr(R.string.s_lianxiangxingwei),
+            onDismiss = { openPanel = LearningPanel.NONE },
+        ) {
+            LearningSwitchRow(
+                title = tr(R.string.s_konggelianxiangci),
+                subtitle = tr(R.string.s_konggelianxiangci_shuoming),
+                checked = spaceCommit,
+                onCheckedChange = {
+                    spaceCommit = it
+                    runCatching { SettingsPreferences.setSpaceCommitAssociationEnabled(context, it) }
+                }
+            )
+            SettingsRowDivider()
+            LearningSwitchRow(
+                title = tr(R.string.s_dancilianxiang),
+                subtitle = tr(R.string.s_dancilianxiang_shuoming),
+                checked = singleAssociation,
+                onCheckedChange = {
+                    singleAssociation = it
+                    runCatching { SettingsPreferences.setAssociationSingleMode(context, it) }
+                }
+            )
+            SettingsRowDivider()
+            LearningSwitchRow(
+                title = tr(R.string.s_tongyong_lianxiang),
+                subtitle = tr(R.string.s_tongyong_lianxiang_shuoming),
+                checked = generalAssociation,
+                onCheckedChange = {
+                    generalAssociation = it
+                    runCatching { SettingsPreferences.setGeneralAssociationEnabled(context, it) }
+                }
+            )
+        }
+
+        LearningPanel.SAVE_IDLE -> LearningOptionSheet(
+            title = tr(R.string.s_baocunshiji),
+            onDismiss = { openPanel = LearningPanel.NONE },
+        ) {
+            SAVE_IDLE_OPTIONS.forEachIndexed { index, option ->
+                LearningProfileOptionRow(
+                    title = saveIdleTitle(option),
+                    subtitle = saveIdleSubtitle(option),
+                    selected = option == saveIdleSec,
+                    onClick = {
+                        saveIdleSec = option
+                        runCatching { SettingsPreferences.setLearningSaveIdleSec(context, option) }
+                    }
+                )
+                if (index != SAVE_IDLE_OPTIONS.lastIndex) SettingsRowDivider()
+            }
+            if (powerSaveActive) {
+                SettingsRowDivider()
+                Text(
+                    text = tr(R.string.s_shengdianmoshi_tishi),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+
+        LearningPanel.LIMITS -> LearningOptionSheet(
+            title = tr(R.string.s_rongshangxian),
+            onDismiss = { openPanel = LearningPanel.NONE },
+        ) {
+            Text(
+                text = tr(R.string.s_cibiao_dangqian, statsSnapshot.words, maxWords),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+            Text(
+                text = tr(
+                    R.string.s_cibiao_dapei,
+                    WordLearningStore.bigramCapFor(maxWords, bigramsPerWord).toString(),
+                    bigramsPerWord.toString()
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+            Text(
+                text = tr(R.string.s_cibiaoshangxian_jianjie),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+            // 用量压到上限 95% 时提前提醒：等到真开始淘汰冷词再说，用户只会觉得「候选变笨了」
+            if (stats != null && statsSnapshot.words >= maxWords * 0.95f) {
+                Text(
+                    text = tr(R.string.s_cibiao_jinlin),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+            LimitSubheading(tr(R.string.s_cibiaoshangxian))
+            MAX_WORD_OPTIONS.forEach { option ->
+                LearningProfileOptionRow(
+                    title = maxWordsTitle(option),
+                    subtitle = maxWordsSubtitle(option),
+                    selected = maxWords == option,
+                    onClick = { applyMaxWords(option) }
+                )
+                SettingsRowDivider()
+            }
+            // 自定义优先：预设之外允许输入任意条数，范围与学习库夹取保持一致
+            LearningProfileOptionRow(
+                title = tr(R.string.s_cibiao_zidingyi),
+                subtitle = if (maxWords in MAX_WORD_OPTIONS) {
+                    tr(R.string.s_cibiao_zidingyi_shuoming)
+                } else {
+                    tr(R.string.s_cibiao_tiao, maxWords)
+                },
+                selected = maxWords !in MAX_WORD_OPTIONS,
+                onClick = {
+                    maxWordsDraft = maxWords.toString()
+                    showMaxWordsDialog = true
+                }
+            )
+            SettingsRowDivider()
+            LearningSwitchRow(
+                title = tr(R.string.s_yonghuciku_miantaotai),
+                subtitle = tr(R.string.s_yonghuciku_miantaotai_shuoming),
+                checked = protectUserDict,
+                onCheckedChange = {
+                    protectUserDict = it
+                    runCatching { SettingsPreferences.setUserDictProtectionEnabled(context, it) }
+                }
+            )
+            LimitSubheading(tr(R.string.s_dapeishangxian))
+            Text(
+                text = tr(R.string.s_dapei_xishu_jianjie),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+            BIGRAM_OPTIONS.forEach { option ->
+                LearningProfileOptionRow(
+                    title = tr(R.string.s_dapei_xishu_title, option.toString()),
+                    subtitle = bigramsSubtitle(option),
+                    selected = bigramsPerWord == option,
+                    onClick = { applyBigramsPerWord(option) }
+                )
+                SettingsRowDivider()
+            }
+            LearningProfileOptionRow(
+                title = tr(R.string.s_dapei_zidingyi),
+                subtitle = if (bigramsPerWord in BIGRAM_OPTIONS) {
+                    tr(R.string.s_dapei_zidingyi_shuoming)
+                } else {
+                    tr(R.string.s_dapei_tiao, bigramsPerWord.toString())
+                },
+                selected = bigramsPerWord !in BIGRAM_OPTIONS,
+                onClick = {
+                    bigramsDraft = bigramsPerWord.toString()
+                    showBigramsDialog = true
+                }
+            )
+        }
+
+        LearningPanel.NONE -> Unit
     }
 
     if (showMaxWordsDialog) {
@@ -889,4 +901,40 @@ private fun saveIdleSubtitle(seconds: Int): String = when (seconds) {
     0 -> tr(R.string.s_baocun_liji_shuoming)
     60 -> tr(R.string.s_baocun_60miao_shuoming)
     else -> tr(R.string.s_baocun_30miao_shuoming)
+}
+
+/** 学习页上可点开的面板，一次只开一个。 */
+private enum class LearningPanel { NONE, PROFILE, ASSOCIATION, SAVE_IDLE, LIMITS }
+
+/**
+ * 选项面板：底部抽屉，标题 + 可滚动选项。
+ *
+ * 选项一多时抽屉比就地展开更好用：页面本身不被撑长，回到列表还是原位置。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LearningOptionSheet(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+            )
+            content()
+        }
+    }
 }
