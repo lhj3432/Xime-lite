@@ -21,6 +21,7 @@ class CandidateBarMergeTest {
         hasCandidates: Boolean,
         candidateWidthPx: Float,
         rowWidthPx: Float,
+        moreSlotPx: Float = 0f,
     ) = fitAssociation(
         associations = associations,
         hasCandidates = hasCandidates,
@@ -30,6 +31,7 @@ class CandidateBarMergeTest {
         itemPaddingPx = 8f,
         spacingPx = 4f,
         dividerPx = 9f,
+        moreSlotPx = moreSlotPx,
     )
 
     @Test
@@ -85,6 +87,61 @@ class CandidateBarMergeTest {
         val result = fit(words, hasCandidates = false, 0f, 100f)
         assertEquals(2, result.shown.size)
         assertTrue(result.truncated)
+    }
+
+    @Test
+    fun `塞得下时不占用展开箭头槽位`() {
+        // 单条"法"= 10+8 = 18；整行 18 → 放得下，箭头槽位 46 不该被扣掉，右侧不留空位
+        val result = fit(listOf("法"), hasCandidates = false, 0f, 18f, moreSlotPx = 46f)
+        assertEquals(listOf("法"), result.shown)
+        assertFalse(result.truncated)
+    }
+
+    @Test
+    fun `塞不下时才扣掉箭头槽位重算`() {
+        // 整行 55：两条 28+32=60 塞不下 → 扣槽位 20 后剩 35 → 只放得下首条
+        val result = fit(
+            listOf("天气", "预报"), hasCandidates = false, 0f, 55f, moreSlotPx = 20f
+        )
+        assertEquals(listOf("天气"), result.shown)
+        assertTrue(result.truncated)
+    }
+
+    // ── 展开页：纯联想态跳过栏内已显示的词 ──
+
+    @Test
+    fun `纯联想态展开页从栏内已显示的条数之后开始`() {
+        assertEquals(
+            3,
+            ExpandedCandidatePager.associationSkip(
+                singleAssociationMode = true, shownInBar = 3, total = 10
+            )
+        )
+    }
+
+    @Test
+    fun `非纯联想态或边界情况不跳过`() {
+        // 打字态（候选 + 联想）不跳过，联想区与候选同流展示
+        assertEquals(
+            0,
+            ExpandedCandidatePager.associationSkip(
+                singleAssociationMode = false, shownInBar = 3, total = 10
+            )
+        )
+        // 栏内一条都没显示：全量展示
+        assertEquals(
+            0,
+            ExpandedCandidatePager.associationSkip(
+                singleAssociationMode = true, shownInBar = 0, total = 10
+            )
+        )
+        // 栏内已全部显示：不跳过，避免展开页空白
+        assertEquals(
+            0,
+            ExpandedCandidatePager.associationSkip(
+                singleAssociationMode = true, shownInBar = 10, total = 10
+            )
+        )
     }
 
     // ── 展开页：候选与联想词同一条流 ──

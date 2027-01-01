@@ -303,6 +303,9 @@ fun KeyboardView(
         // 窗口——焦点型弹窗会抢焦点导致 IME 被系统收起）
         // 长按删除待确认项：词文本 + 确认后执行（候选栏/展开页共用同一确认覆盖层）
         var deletePending by remember { mutableStateOf<DeletePendingWord?>(null) }
+        // 候选栏里实际显示了几条联想词（由 CandidateBar 上报）：纯联想态展开时，
+        // 展开页跳过这些已在栏内的词，不重复展示
+        var assocShownInBar by remember { mutableIntStateOf(0) }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -495,6 +498,7 @@ fun KeyboardView(
                     onAssociationSelect = { index ->
                         callbacks.onAssociationSelect?.invoke(index)
                     },
+                    onAssociationShownCount = { count -> assocShownInBar = count },
                 ),
                 inlineSuggestions = inlineSuggestions,
             )
@@ -567,8 +571,16 @@ fun KeyboardView(
                 // 此前联想词是列表末尾单挂的一段（自带分隔线与独立 FlexRow），与候选
                 // 分属两套排布；合并后展开页与候选栏看到的是同一份顺序
                 val assocForPage = candidateState.value.associationCandidates
+                // 纯联想态：栏里已经显示出来的联想词不再在展开页重复一遍（展开页只补
+                // 栏内放不下的）。若栏内一条都没显示或已全部显示，则照常全量展示，
+                // 免得展开出一张空页
+                val assocSkip = ExpandedCandidatePager.associationSkip(
+                    singleAssociationMode = candidateBarState is CandidateBarState.AssociationOnly,
+                    shownInBar = assocShownInBar,
+                    total = assocForPage.size,
+                )
                 val candidateRows = remember(
-                    allExpanded, singleCharFilter, rowWidthUnits, assocForPage
+                    allExpanded, singleCharFilter, rowWidthUnits, assocForPage, assocSkip
                 ) {
                     val filtered = ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter)
                     val entries = ArrayList<CandidateEntry>(filtered.size + assocForPage.size)
@@ -578,7 +590,10 @@ fun KeyboardView(
                         entries += CandidateEntry(c.text, c.comment, gi)
                         units += ExpandedCandidatePager.estimateItemUnits(c)
                     }
-                    assocForPage.forEachIndexed { index, text ->
+                    // associationIndex 始终是全量联想列表的下标：跳过栏内已显示的
+                    // 前几条，点选仍落回原始联想项
+                    for (index in assocSkip until assocForPage.size) {
+                        val text = assocForPage[index]
                         entries += CandidateEntry(text, associationIndex = index)
                         units += ExpandedCandidatePager.estimateTextUnits(text)
                     }

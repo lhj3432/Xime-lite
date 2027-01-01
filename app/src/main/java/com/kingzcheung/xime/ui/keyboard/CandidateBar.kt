@@ -124,6 +124,9 @@ internal data class AssociationFit(
 /**
  * 按剩余宽度给联想词落位：能塞几条塞几条，塞不下的置 [AssociationFit.truncated]
  * （由右侧展开按钮兜底，展开页里联想词与候选同流，一个都不丢）。
+ *
+ * [moreSlotPx] 是展开箭头的槽位宽：只有**确实塞不下**时才从可用宽度里扣掉它——
+ * 一条都截断不了就不扣，整行宽度全给联想词，右侧不留空位。
  * 纯函数，可 JVM 单测。
  */
 internal fun fitAssociation(
@@ -135,29 +138,38 @@ internal fun fitAssociation(
     itemPaddingPx: Float,
     spacingPx: Float,
     dividerPx: Float,
+    moreSlotPx: Float = 0f,
 ): AssociationFit {
-    val available = if (hasCandidates) rowWidthPx - candidateWidthPx - dividerPx else rowWidthPx
-    var used = 0f
-    val shown = mutableListOf<String>()
-    for (word in associations) {
-        val width = measureText(word) + itemPaddingPx + if (shown.isEmpty()) 0f else spacingPx
-        if (used + width <= available) {
-            used += width
-            shown += word
-        } else {
-            break
+    fun fitWithin(widthPx: Float): AssociationFit {
+        val available = if (hasCandidates) widthPx - candidateWidthPx - dividerPx else widthPx
+        var used = 0f
+        val shown = mutableListOf<String>()
+        for (word in associations) {
+            val width = measureText(word) + itemPaddingPx + if (shown.isEmpty()) 0f else spacingPx
+            if (used + width <= available) {
+                used += width
+                shown += word
+            } else {
+                break
+            }
         }
+        return AssociationFit(shown = shown, truncated = shown.size < associations.size)
     }
-    return AssociationFit(shown = shown, truncated = shown.size < associations.size)
+    val full = fitWithin(rowWidthPx)
+    if (!full.truncated || moreSlotPx <= 0f) return full
+    return fitWithin(rowWidthPx - moreSlotPx)
 }
 
-data class CandidateBarCallbacks(    val onCandidateSelect: (Int) -> Unit,
+data class CandidateBarCallbacks(
+    val onCandidateSelect: (Int) -> Unit,
     val onLogoClick: (() -> Unit)? = null,
     val onBack: (() -> Unit)? = null,
     val onHideKeyboard: (() -> Unit)? = null,
     val onShowMoreCandidates: (() -> Unit)? = null,
     val onInputTextClick: (() -> Unit)? = null,
     val onAssociationSelect: ((Int) -> Unit)? = null,
+    /** 联想词在栏内实际显示的条数：展开页据此跳过栏内已显示的部分，不重复展示 */
+    val onAssociationShownCount: ((Int) -> Unit)? = null,
     // 长按候选：抛事件给宿主（键盘视图内弹确认覆盖层，不弹独立窗口——
     // 焦点型弹窗会抢焦点导致 IME 被系统收起）。
     val onCandidateLongPress: ((Int) -> Unit)? = null,
@@ -214,11 +226,12 @@ fun CandidateBar(
     val spacingPx = with(density) { 4.dp.toPx() }
 
     val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    // 左右各 8dp 边距（horizontalPadding 两侧合计）
     val rowPaddingPx = with(density) { 16.dp.toPx() }
-    val rightSidePx = with(density) {
-        val moreBtn = if (callbacks.onShowMoreCandidates != null) 38.dp.toPx() else 0f
-        val hideBtn = if (callbacks.onHideKeyboard != null) 28.dp.toPx() else 0f
-        rowPaddingPx + moreBtn + hideBtn + 8.dp.toPx()
+    // 展开箭头槽位：不预留在宽度里，只由 fitAssociation 在"确实塞不下"时扣掉，
+    // 否则右侧会留下一段空白。收起键盘按钮只在 Idle 态渲染（不排版候选），也不预留
+    val moreSlotPx = with(density) {
+        if (callbacks.onShowMoreCandidates != null) 38.dp.toPx() + 8.dp.toPx() else 0f
     }
 
     // 候选行滚动状态：需在 state 分支前声明——ChineseCandidates 的 hasAnyMore
@@ -241,7 +254,8 @@ fun CandidateBar(
             style = TextStyle(fontSize = candidateTextSize.sp)
         ).size.width.toFloat()
     }
-    val rowWidthPx = screenWidthPx - with(density) { rowPaddingPx + 32.dp.toPx() } - rightSidePx
+    // 整行可用内容宽（屏宽减去左右各 8dp 边距）
+    val rowWidthPx = screenWidthPx - rowPaddingPx
     val dividerWidthPx = with(density) { 9.dp.toPx() }
 
     when (val s = state) {
@@ -257,7 +271,13 @@ fun CandidateBar(
             val candidateEntries = taken.mapIndexed { index, text ->
                 CandidateBarEntry(text = text, candidateIndex = index)
             }
-            val fit = remember(s.associationCandidates, taken, s.inputText, textMeasurer, candidateTextSize) {
+            // 候选自己溢出（可横滑 / 还有下一页）时展开箭头一定要出现，槽位先扣掉；
+            // 否则交给 fitAssociation 两段式判断，塞得下就不扣
+            val candidateOverflow = s.hasMore || candidateListState.canScrollForward
+            val fit = remember(
+                s.associationCandidates, taken, s.inputText, textMeasurer,
+                candidateTextSize, candidateOverflow
+            ) {
                 fitAssociation(
                     associations = s.associationCandidates,
                     hasCandidates = taken.isNotEmpty(),
@@ -265,10 +285,11 @@ fun CandidateBar(
                     candidateWidthPx = taken.sumOf { it ->
                         measureWordWidth(it).toDouble() + itemPaddingPx
                     }.toFloat(),
-                    rowWidthPx = rowWidthPx,
+                    rowWidthPx = if (candidateOverflow) rowWidthPx - moreSlotPx else rowWidthPx,
                     itemPaddingPx = itemPaddingPx,
                     spacingPx = spacingPx,
                     dividerPx = dividerWidthPx,
+                    moreSlotPx = moreSlotPx,
                 )
             }
             displayEntries = candidateEntries + fit.shown.mapIndexed { index, text ->
@@ -291,6 +312,7 @@ fun CandidateBar(
                     itemPaddingPx = itemPaddingPx,
                     spacingPx = spacingPx,
                     dividerPx = dividerWidthPx,
+                    moreSlotPx = moreSlotPx,
                 )
             }
             displayEntries = fit.shown.mapIndexed { index, text ->
@@ -335,6 +357,12 @@ fun CandidateBar(
 
     LaunchedEffect(displayEntries) {
         candidateListState.scrollToItem(0)
+    }
+
+    // 栏内显示了几条联想词：上报给宿主，展开页据此跳过（不重复展示栏内已有的词）
+    val associationShownCount = displayEntries.count { it.isAssociation }
+    LaunchedEffect(associationShownCount, callbacks.onAssociationShownCount) {
+        callbacks.onAssociationShownCount?.invoke(associationShownCount)
     }
 
     // 编码气泡由独立 Popup 渲染；文本直接取当前候选状态，避免在组合期回写状态。
