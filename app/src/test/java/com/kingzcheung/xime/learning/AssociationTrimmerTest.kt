@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** 联想候选与前文的去重：已上屏的字不再重复让用户打一遍。 */
+/** 联想候选与已上屏字词的重复去除：屏上已有的字不再重复出现在候选开头。 */
 class AssociationTrimmerTest {
 
     @Test
@@ -16,28 +16,20 @@ class AssociationTrimmerTest {
     }
 
     @Test
-    fun `只共享一个字的候选不裁`() {
-        // 「今天」+「天气」=「今天天气」才是正常说法，裁成「气」会得到「今天气」
-        assertEquals("天气", AssociationTrimmer.trim("今天", "天气"))
-        assertEquals("天天", AssociationTrimmer.trim("今天", "天天"))
-        assertEquals("天空", AssociationTrimmer.trim("明天", "天空"))
-        // 前文被候选包含在中间不算重复
-        assertEquals("特殊字符", AssociationTrimmer.trim("字符", "特殊字符"))
-        assertEquals("天气", AssociationTrimmer.trim("", "天气"))
+    fun `只共享末尾一个字时也裁掉这个字`() {
+        // 屏上是「推送」，联想按末字「送」查出来「送给」：那个「送」已经在屏上了
+        assertEquals("给", AssociationTrimmer.trim("推送", "送给"))
+        assertEquals("人", AssociationTrimmer.trim("推送", "送人"))
+        assertEquals("气", AssociationTrimmer.trim("今天", "天气"))
+        assertEquals("天", AssociationTrimmer.trim("今天", "天天"))
+        assertEquals("空", AssociationTrimmer.trim("明天", "天空"))
     }
 
     @Test
-    fun `任意重叠的裁短形式作为备用候选补在主候选之后`() {
-        assertEquals("气", AssociationTrimmer.trimAnyOverlap("今天", "天气"))
-        assertEquals(
-            listOf("天气", "天空", "气", "空"),
-            AssociationTrimmer.apply("今天", listOf("天气", "天空"), 5)
-        )
-        // 备用候选也算进一页的总条数
-        assertEquals(
-            listOf("天气", "天空"),
-            AssociationTrimmer.apply("今天", listOf("天气", "天空"), 2)
-        )
+    fun `候选把前文包含在中间不算重复`() {
+        assertEquals("特殊字符", AssociationTrimmer.trim("字符", "特殊字符"))
+        assertEquals("天气", AssociationTrimmer.trim("", "天气"))
+        assertEquals("工具", AssociationTrimmer.trim("推送", "工具"))
     }
 
     @Test
@@ -48,14 +40,15 @@ class AssociationTrimmerTest {
     }
 
     @Test
-    fun `批量去重保序、去同名并受条数限制`() {
-        val out = AssociationTrimmer.apply(
-            prev = "字符",
-            candidates = listOf("字符串", "字符", "特殊字符", "字符串"),
-            limit = 5,
+    fun `批量去重保序并受条数限制`() {
+        assertEquals(
+            listOf("串", "特殊字符"),
+            AssociationTrimmer.apply(
+                prev = "字符",
+                candidates = listOf("字符串", "字符", "特殊字符", "字符串"),
+                limit = 5,
+            )
         )
-        assertEquals(listOf("串", "特殊字符"), out)
-
         assertEquals(
             listOf("串"),
             AssociationTrimmer.apply("字符", listOf("字符串", "字符串"), 5)
@@ -67,33 +60,11 @@ class AssociationTrimmerTest {
     }
 
     @Test
-    fun `任意重叠裁出的字词作为备用候选追加在末尾`() {
-        // 主候选保留整词，「气 / 空」是任意重叠裁出来的备用形式
+    fun `推送之后的送字被裁掉且保持顺序`() {
         assertEquals(
-            listOf("天气", "天空", "气", "空"),
-            AssociationTrimmer.apply("今天", listOf("天气", "天空"), 5)
+            listOf("给", "到", "货", "人"),
+            AssociationTrimmer.apply("推送", listOf("送给", "送到", "送货", "送人"), 4)
         )
-        // 备用候选最多两条
-        val many = AssociationTrimmer.apply("今天", listOf("天气", "天空", "天桥"), 5)
-        assertEquals(5, many.size)
-        assertEquals(listOf("天气", "天空", "天桥", "气", "空"), many)
-    }
-
-    @Test
-    fun `备用候选不与主候选重复`() {
-        // 严格裁剪已经给出「生」，任意重叠的「生」不重复追加
-        assertEquals(
-            listOf("生"),
-            AssociationTrimmer.apply("先", listOf("先生"), 3)
-        )
-    }
-
-    @Test
-    fun `任意重叠裁剪本身`() {
-        assertEquals("气", AssociationTrimmer.trimAnyOverlap("今天", "天气"))
-        assertEquals("生", AssociationTrimmer.trimAnyOverlap("先", "先生"))
-        assertEquals("特殊字符", AssociationTrimmer.trimAnyOverlap("字符", "特殊字符"))
-        assertNull(AssociationTrimmer.trimAnyOverlap("字符", "字符"))
     }
 
     @Test
