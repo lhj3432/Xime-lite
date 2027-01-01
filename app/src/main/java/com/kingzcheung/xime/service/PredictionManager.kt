@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.util.Log
 import com.kingzcheung.xime.association.AssociationService
+import com.kingzcheung.xime.learning.AssociationTrimmer
 import com.kingzcheung.xime.learning.ChineseTokenizer
 import com.kingzcheung.xime.learning.GeneralLexicon
 import com.kingzcheung.xime.learning.GeneralRanker
@@ -54,6 +55,12 @@ class PredictionManager(
 
         /** 通用词候选池 = 需要条数 × 该倍数：留出重排空间，又不白算太多。 */
         private const val GENERAL_POOL_FACTOR = 3
+
+        /**
+         * 去重余量：与前文重叠的候选会被截短甚至丢弃，先多取几条再裁，
+         * 免得去重后联想位只剩一两条。
+         */
+        private const val TRIM_HEADROOM = 3
     }
 
     private val recordLock = Any()
@@ -339,13 +346,15 @@ class PredictionManager(
         val generation = ++predictionGeneration
         serviceScope.launch(Dispatchers.Default) {
             val limit = profile.associationLimit
+            val fetch = limit + TRIM_HEADROOM
             val learned = try {
-                learningStore.nextWords(tail, limit)
+                learningStore.nextWords(tail, fetch)
             } catch (e: Exception) {
                 Log.e(TAG, "Chinese association failed", e)
                 emptyList()
             }
-            val next = mergeWithGeneral(tail, learned, limit)
+            // 与前文重叠的候选只保留剩余部分：「先」之后不再给「先生」，改给「生」
+            val next = AssociationTrimmer.apply(tail, mergeWithGeneral(tail, learned, fetch), limit)
             withContext(Dispatchers.Main) {
                 // 迟到的结果（上下文已变）直接丢弃；空结果也要清空联想位，
                 // 否则上一轮的联想词会一直挂在候选栏右边（换应用/换话题后尤其明显）。
