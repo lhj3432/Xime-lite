@@ -11,8 +11,9 @@ import android.util.Log
  * 取上文末字（或末两字）作为前缀，给出以它开头的词——「今天」→「天气 / 天空」、
  * 「输入」→「输入法」。纯本地、不联网、不依赖模型。
  *
- * 词库按词频排序，词频下限 [MIN_WEIGHT]、每个首字只留前 [PER_CHAR_CAP] 个，
- * 常驻约 3 万个词（2 MB 出头），对键盘进程可接受。
+ * 词库按词频排序，每个首字只留前 [PER_CHAR_CAP] 个（纯内存上限，不过滤内容）：
+ * 词频为 0 的词条本身没有排序意义，直接跳过；黑名单、虚词过滤一律不做——
+ * 它们会把「目的」「还是」「就是」这类正经词一起误伤，宁可让少数语料残留待在候选池里。
  */
 object GeneralLexicon {
 
@@ -26,14 +27,6 @@ object GeneralLexicon {
     /** 每个首字保留的接续词上限。 */
     const val PER_CHAR_CAP = 32
 
-    /** 词频下限：再低的词在语料里几乎是噪声，也压住常驻内存（约 3 万词）。 */
-    const val MIN_WEIGHT = 50
-
-    /** 词库里混入的语料残留（邮件头之类），直接用会把联想位弄脏。 */
-    private val BLACKLIST = setOf("回复日期", "原邮件", "发件人", "收件人", "邮件主题", "抄送")
-
-    /** 第二字是虚词的多为切分残留（「们的」「们就」），一律不要。 */
-    private const val PARTICLES = "的了着过就也都还在是和与而却吗呢吧啊们我你他她它"
 
     data class Entry(val word: String, val weight: Int)
 
@@ -101,10 +94,8 @@ object GeneralLexicon {
             val word = line.substring(0, first)
             if (word.length < MIN_WORD_LEN || word.length > MAX_WORD_LEN) continue
             if (!isAllCjk(word)) continue
-            if (PARTICLES.indexOf(word[1]) >= 0) continue
-            if (word in BLACKLIST) continue
             val weight = line.substring(second + 1).trim().toFloatOrNull()?.toInt() ?: continue
-            if (weight < MIN_WEIGHT) continue
+            if (weight <= 0) continue
             buckets.getOrPut(word.substring(0, 1)) { ArrayList(PER_CHAR_CAP) }.add(Entry(word, weight))
         }
         val out = HashMap<String, List<Entry>>(buckets.size)

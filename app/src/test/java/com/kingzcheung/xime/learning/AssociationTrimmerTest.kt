@@ -27,6 +27,20 @@ class AssociationTrimmerTest {
     }
 
     @Test
+    fun `任意重叠的裁短形式作为备用候选补在主候选之后`() {
+        assertEquals("气", AssociationTrimmer.trimAnyOverlap("今天", "天气"))
+        assertEquals(
+            listOf("天气", "天空", "气", "空"),
+            AssociationTrimmer.apply("今天", listOf("天气", "天空"), 5)
+        )
+        // 备用候选也算进一页的总条数
+        assertEquals(
+            listOf("天气", "天空"),
+            AssociationTrimmer.apply("今天", listOf("天气", "天空"), 2)
+        )
+    }
+
+    @Test
     fun `完全重叠或剩余为空时丢弃`() {
         assertNull(AssociationTrimmer.trim("先", "先"))
         assertNull(AssociationTrimmer.trim("字符", "字符"))
@@ -50,6 +64,36 @@ class AssociationTrimmerTest {
             listOf("串"),
             AssociationTrimmer.apply("字符", listOf("字符串", "特殊字符"), 1)
         )
+    }
+
+    @Test
+    fun `任意重叠裁出的字词作为备用候选追加在末尾`() {
+        // 主候选保留整词，「气 / 空」是任意重叠裁出来的备用形式
+        assertEquals(
+            listOf("天气", "天空", "气", "空"),
+            AssociationTrimmer.apply("今天", listOf("天气", "天空"), 5)
+        )
+        // 备用候选最多两条
+        val many = AssociationTrimmer.apply("今天", listOf("天气", "天空", "天桥"), 5)
+        assertEquals(5, many.size)
+        assertEquals(listOf("天气", "天空", "天桥", "气", "空"), many)
+    }
+
+    @Test
+    fun `备用候选不与主候选重复`() {
+        // 严格裁剪已经给出「生」，任意重叠的「生」不重复追加
+        assertEquals(
+            listOf("生"),
+            AssociationTrimmer.apply("先", listOf("先生"), 3)
+        )
+    }
+
+    @Test
+    fun `任意重叠裁剪本身`() {
+        assertEquals("气", AssociationTrimmer.trimAnyOverlap("今天", "天气"))
+        assertEquals("生", AssociationTrimmer.trimAnyOverlap("先", "先生"))
+        assertEquals("特殊字符", AssociationTrimmer.trimAnyOverlap("字符", "特殊字符"))
+        assertNull(AssociationTrimmer.trimAnyOverlap("字符", "字符"))
     }
 
     @Test

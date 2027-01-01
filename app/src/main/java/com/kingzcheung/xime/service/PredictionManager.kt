@@ -60,7 +60,7 @@ class PredictionManager(
          * 去重余量：与前文重叠的候选会被截短甚至丢弃，先多取几条再裁，
          * 免得去重后联想位只剩一两条。
          */
-        private const val TRIM_HEADROOM = 3
+        private const val TRIM_HEADROOM = 8
     }
 
     private val recordLock = Any()
@@ -331,11 +331,11 @@ class PredictionManager(
             emitEmptyAndInvalidate()
             return
         }
-        val profile = runCatching { learningProfile() }
-            .getOrElse {
-                emitEmptyAndInvalidate()
-                return
-            }
+        // 档位读不到就直接清空联想位（与旧行为一致：偏好异常时不去硬算）
+        runCatching { learningProfile() }.getOrElse {
+            emitEmptyAndInvalidate()
+            return
+        }
         val tail = runCatching {
             ChineseTokenizer.trailingToken(contextText, isKnown = { learningStore.isKnownWord(it) })
         }.getOrNull()
@@ -345,7 +345,9 @@ class PredictionManager(
         }
         val generation = ++predictionGeneration
         serviceScope.launch(Dispatchers.Default) {
-            val limit = profile.associationLimit
+            // 联想位按一页铺满（MAX_ASSOCIATION_COUNT 就是候选栏一页的容量），
+            // 不再按档位只给 3/5/8 条
+            val limit = MAX_ASSOCIATION_COUNT
             val fetch = limit + TRIM_HEADROOM
             val learned = try {
                 learningStore.nextWords(tail, fetch)

@@ -18,6 +18,8 @@ class GeneralLexiconTest {
         "天涯\ttian ya\t8482",
         "天空\ttian kong\t4710",
         "们的\tmen de\t2135",
+        "目的\tmu de\t5000",
+        "还是\thai shi\t4000",
         "回复日期\thui fu ri qi\t199248",
         "输入法\tshu ru fa\t1200",
         "输入\tshu ru\t900",
@@ -29,10 +31,13 @@ class GeneralLexiconTest {
     @Test
     fun `索引只留多字词并按词频排序`() {
         val idx = index
-        // 单字词、虚词开头的「们的」、黑名单「回复日期」都不进索引
+        // 单字词不进索引（没有接续意义）
         assertEquals(listOf("天天", "天涯", "天气", "天空"), idx["天"]?.map { it.word })
-        assertTrue(idx["们"].isNullOrEmpty())
-        assertTrue(idx["回"].isNullOrEmpty())
+        // 不做噪声过滤：「目的」「还是」「们的」这类词照收，否则会误伤正经词
+        assertEquals(listOf("目的"), idx["目"]?.map { it.word })
+        assertEquals(listOf("还是"), idx["还"]?.map { it.word })
+        assertEquals(listOf("们的"), idx["们"]?.map { it.word })
+        assertEquals(listOf("回复日期"), idx["回"]?.map { it.word })
     }
 
     @Test

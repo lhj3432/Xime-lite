@@ -55,14 +55,6 @@ enum class LearningProfile(val id: String) {
             AGGRESSIVE -> 4
         }
 
-    /** 下一词联想最大条数。 */
-    val associationLimit: Int
-        get() = when (this) {
-            CONSERVATIVE -> 3
-            BALANCED -> 5
-            AGGRESSIVE -> 8
-        }
-
     companion object {
         /**
          * 三档全部取值（显式列表）。
