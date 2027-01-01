@@ -106,7 +106,6 @@ data class CandidateBarCallbacks(
     val onBack: (() -> Unit)? = null,
     val onHideKeyboard: (() -> Unit)? = null,
     val onShowMoreCandidates: (() -> Unit)? = null,
-    val onClearAssociation: (() -> Unit)? = null,
     val onInputTextClick: (() -> Unit)? = null,
     val onAssociationSelect: ((Int) -> Unit)? = null,
     // 长按候选：抛事件给宿主（键盘视图内弹确认覆盖层，不弹独立窗口——
@@ -168,9 +167,8 @@ fun CandidateBar(
     val rowPaddingPx = with(density) { 16.dp.toPx() }
     val rightSidePx = with(density) {
         val moreBtn = if (callbacks.onShowMoreCandidates != null) 38.dp.toPx() else 0f
-        val clearBtn = if (callbacks.onClearAssociation != null) 38.dp.toPx() else 0f
         val hideBtn = if (callbacks.onHideKeyboard != null) 28.dp.toPx() else 0f
-        rowPaddingPx + maxOf(moreBtn, clearBtn) + hideBtn + 8.dp.toPx()
+        rowPaddingPx + moreBtn + hideBtn + 8.dp.toPx()
     }
 
     // 候选行滚动状态：需在 state 分支前声明——ChineseCandidates 的 hasAnyMore
@@ -574,42 +572,6 @@ fun CandidateBar(
                                 modifier = Modifier.size(IconButtonGlyphSize)
                             )
                         }
-                    }
-                }
-                displayAssociation.isNotEmpty() && callbacks.onClearAssociation != null -> {
-                    val clearInteractionSource = remember { MutableInteractionSource() }
-                    val isClearPressed by clearInteractionSource.collectIsPressedAsState()
-
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(28.dp)
-                            .background(visuals.dividerColor).padding(end = 1.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(30.dp)
-                            .height(24.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isClearPressed) (if (visuals.isDarkTheme) Color.White.copy(alpha = 0.15f) else Color.Black.copy(
-                                    alpha = 0.1f
-                                ))
-                                else Color.Transparent
-                            )
-                            .clickable(
-                                interactionSource = clearInteractionSource,
-                                indication = null,
-                                onClick = { callbacks.onClearAssociation() }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tr(R.string.s_qingkong),
-                            color = if (isClearPressed) visuals.textColor.copy(alpha = 0.6f) else visuals.textColor,
-                            fontSize = 11.sp
-                        )
                     }
                 }
                 hasAnyMore && callbacks.onShowMoreCandidates != null -> {

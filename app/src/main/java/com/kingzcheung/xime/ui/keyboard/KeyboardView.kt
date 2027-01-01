@@ -467,10 +467,6 @@ fun KeyboardView(
                             }
                         }
                     },
-                    onClearAssociation = {
-                        onHapticFeedback?.invoke()
-                        callbacks.onClearAssociation?.invoke()
-                    },
                     onLogoClick = { viewModel.showOverlay(OverlayRoute.Menu) },
                     onBack = {
                         onHapticFeedback?.invoke()

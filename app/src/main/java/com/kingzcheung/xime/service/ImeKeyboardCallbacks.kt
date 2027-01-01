@@ -110,15 +110,6 @@ internal fun rememberImeKeyboardCallbacks(
                     }
                 }
             },
-            onClearAssociation = {
-                // 清空英文联想候选，并结束英文输入态：pendingEnglish 清空后，
-                // 后续刷新不再触发联想异步回填（否则"清了又冒出来"，见
-                // ImeSessionController/updateUIWithResult 的在途回填校验）。
-                service.candidateState.value = service.candidateState.value.copy(
-                    associationCandidates = emptyList(),
-                    pendingEnglishText = ""
-                )
-            },
             onToggleDarkMode = { service.toggleDarkMode() },
             onClipboard = {},
             onClipboardSelect = { text -> service.textCommit.selectClipboardItem(text) },
