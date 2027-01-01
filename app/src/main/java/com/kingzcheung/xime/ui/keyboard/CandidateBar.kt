@@ -100,8 +100,59 @@ data class CandidateBarVisuals(
     val keyBgColor: Color = Color.Unspecified,
 )
 
-data class CandidateBarCallbacks(
-    val onCandidateSelect: (Int) -> Unit,
+/**
+ * 候选栏条目：候选与联想词同处一条横向列表，靠下标区分点选去向
+ * （候选走引擎下标，联想词走联想列表下标）。
+ */
+internal data class CandidateBarEntry(
+    val text: String,
+    /** 引擎候选下标；联想词为 -1 */
+    val candidateIndex: Int = -1,
+    /** 联想词下标；候选为 -1 */
+    val associationIndex: Int = -1,
+    /** 剪贴板图片候选（非图片位为 null） */
+    val image: ClipboardItem? = null,
+) {
+    val isAssociation: Boolean get() = associationIndex >= 0
+}
+
+/** 联想词在候选栏里的落位结果：能显示哪些、是否有塞不下的。 */
+internal data class AssociationFit(
+    val shown: List<String>,
+    val truncated: Boolean,
+)
+
+/**
+ * 按剩余宽度给联想词落位：能塞几条塞几条，塞不下的置 [AssociationFit.truncated]
+ * （由右侧展开按钮兜底，展开页里联想词与候选同流，一个都不丢）。
+ * 纯函数，可 JVM 单测。
+ */
+internal fun fitAssociation(
+    associations: List<String>,
+    hasCandidates: Boolean,
+    measureText: (String) -> Float,
+    candidateWidthPx: Float,
+    rowWidthPx: Float,
+    itemPaddingPx: Float,
+    spacingPx: Float,
+    dividerPx: Float,
+): AssociationFit {
+    val available = if (hasCandidates) rowWidthPx - candidateWidthPx - dividerPx else rowWidthPx
+    var used = 0f
+    val shown = mutableListOf<String>()
+    for (word in associations) {
+        val width = measureText(word) + itemPaddingPx + if (shown.isEmpty()) 0f else spacingPx
+        if (used + width <= available) {
+            used += width
+            shown += word
+        } else {
+            break
+        }
+    }
+    return AssociationFit(shown = shown, truncated = shown.size < associations.size)
+}
+
+data class CandidateBarCallbacks(    val onCandidateSelect: (Int) -> Unit,
     val onLogoClick: (() -> Unit)? = null,
     val onBack: (() -> Unit)? = null,
     val onHideKeyboard: (() -> Unit)? = null,
@@ -175,97 +226,91 @@ fun CandidateBar(
     // 叠加 canScrollForward 判断（见分支内注释）
     val candidateListState = rememberLazyListState()
 
-    val displayCandidates: List<String>
-    val displayAssociation: List<String>
-    val displayComments: List<String>
-    /** 与 [displayCandidates] 等长：图片候选条目（非图片位为 null）。 */
-    val displayImages: List<ClipboardItem?>
+    /** 候选栏只有一条列表：候选在前、联想词紧随其后，靠下标区分点选去向。 */
+    val displayEntries: List<CandidateBarEntry>
+    /** 联想词有没显示出来的（宽度不够）：展开按钮据此出现，保证联想词一个都不丢。 */
+    val associationTruncated: Boolean
     val hasAnyMore: Boolean
     val showInputTextRow: Boolean
     val showLeftIcon: Boolean
 
     when (val s = state) {
         is CandidateBarState.Idle -> {
-            displayCandidates = emptyList()
-            displayAssociation = emptyList()
-            displayComments = emptyList()
-            displayImages = emptyList()
+            displayEntries = emptyList()
+            associationTruncated = false
             hasAnyMore = false
             showLeftIcon = true
         }
         is CandidateBarState.ChineseCandidates -> {
             val taken = s.candidates.take(20)
             // 候选栏按设置的"每页候选词数"显示引擎当前页，可左右滑动查看放不下的候选
-            displayCandidates = taken
-            displayComments = s.comments
-            displayImages = emptyList()
-
-            hasAnyMore = s.hasMore || candidateListState.canScrollForward
-            showLeftIcon = false
-            displayAssociation = remember(s.associationCandidates, taken, s.inputText, textMeasurer) {
-                if (taken.isEmpty()) {
-                    s.associationCandidates.take(PredictionManager.MAX_ASSOCIATION_COUNT)
-                } else {
-                    val measureText = { text: String ->
+            val candidateEntries = taken.mapIndexed { index, text ->
+                CandidateBarEntry(text = text, candidateIndex = index)
+            }
+            val fit = remember(s.associationCandidates, taken, s.inputText, textMeasurer) {
+                fitAssociation(
+                    associations = s.associationCandidates,
+                    hasCandidates = taken.isNotEmpty(),
+                    measureText = { text ->
                         textMeasurer.measure(
                             text = AnnotatedString(text),
                             style = TextStyle(fontSize = candidateTextSize.sp)
                         ).size.width.toFloat()
-                    }
-                    val leftPx = with(density) { rowPaddingPx + 32.dp.toPx() }
-                    val rowWidthPx = screenWidthPx - leftPx - rightSidePx
-                    val regularWidthPx = taken.sumOf { c ->
-                        measureText(c).toDouble() + itemPaddingPx
-                    }.toFloat()
-                    val dividerWidthPx = with(density) { 9.dp.toPx() }
-                    val availablePx = rowWidthPx - regularWidthPx - dividerWidthPx
-
-                    var used = 0f
-                    val result = mutableListOf<String>()
-                    for (c in s.associationCandidates) {
-                        val w =
-                            measureText(c) + itemPaddingPx + (if (result.isEmpty()) 0f else spacingPx)
-                        if (used + w <= availablePx) {
-                            used += w
-                            result.add(c)
-                        } else break
-                    }
-                    result
-                }
+                    },
+                    candidateWidthPx = taken.sumOf { c ->
+                        textMeasurer.measure(
+                            text = AnnotatedString(c),
+                            style = TextStyle(fontSize = candidateTextSize.sp)
+                        ).size.width.toDouble() + itemPaddingPx
+                    }.toFloat(),
+                    rowWidthPx = screenWidthPx - with(density) { rowPaddingPx + 32.dp.toPx() } - rightSidePx,
+                    itemPaddingPx = itemPaddingPx,
+                    spacingPx = spacingPx,
+                    dividerPx = with(density) { 9.dp.toPx() },
+                )
             }
+            displayEntries = candidateEntries + fit.shown.mapIndexed { index, text ->
+                CandidateBarEntry(text = text, associationIndex = index)
+            }
+            associationTruncated = fit.truncated
+            hasAnyMore = s.hasMore || candidateListState.canScrollForward || fit.truncated
+            showLeftIcon = false
         }
         is CandidateBarState.AssociationOnly -> {
-            displayCandidates = emptyList()
-            displayAssociation = s.candidates.take(PredictionManager.MAX_ASSOCIATION_COUNT)
-            hasAnyMore = s.hasMore
+            val shown = s.candidates.take(PredictionManager.MAX_ASSOCIATION_COUNT)
+            displayEntries = shown.mapIndexed { index, text ->
+                CandidateBarEntry(text = text, associationIndex = index)
+            }
+            associationTruncated = s.candidates.size > shown.size
+            hasAnyMore = s.hasMore || associationTruncated
             showLeftIcon = false
-            displayComments = s.comments
-            displayImages = emptyList()
         }
         is CandidateBarState.EnglishCandidates -> {
-            displayCandidates = s.candidates.take(20)
-            displayComments = s.comments
-            displayAssociation = emptyList()
+            displayEntries = s.candidates.take(20).mapIndexed { index, text ->
+                CandidateBarEntry(text = text, candidateIndex = index)
+            }
+            associationTruncated = false
             hasAnyMore = false
             showLeftIcon = false
-            displayImages = emptyList()
         }
         is CandidateBarState.ClipboardDisplay -> {
             // images 与 candidates 由服务层按同一列表同序构造，take 必须同源同步，否则索引错位
-            displayCandidates = s.candidates.take(20)
-            displayImages = s.images.take(20)
-            displayComments = emptyList()
-            displayAssociation = emptyList()
+            val taken = s.candidates.take(20)
+            val images = s.images.take(20)
+            displayEntries = taken.mapIndexed { index, text ->
+                CandidateBarEntry(text = text, candidateIndex = index, image = images.getOrNull(index))
+            }
+            associationTruncated = false
             hasAnyMore = false
             showLeftIcon = true
         }
         is CandidateBarState.Calculator -> {
-            displayCandidates = s.candidates.take(20)
-            displayComments = s.comments
-            displayAssociation = emptyList()
+            displayEntries = s.candidates.take(20).mapIndexed { index, text ->
+                CandidateBarEntry(text = text, candidateIndex = index)
+            }
+            associationTruncated = false
             hasAnyMore = false
             showLeftIcon = false
-            displayImages = emptyList()
         }
     }
     showInputTextRow = when (page) {
@@ -273,7 +318,7 @@ fun CandidateBar(
         else -> true
     }
 
-    LaunchedEffect(displayCandidates) {
+    LaunchedEffect(displayEntries) {
         candidateListState.scrollToItem(0)
     }
 
@@ -407,84 +452,87 @@ fun CandidateBar(
                 // 图片候选芯片比文字候选高：居中对齐，避免同排文字候选被顶到上沿
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                itemsIndexed(displayCandidates, key = { index, _ -> index }) { index, candidate ->
-                    val imageItem = displayImages.getOrNull(index)
-                    if (imageItem != null) {
-                        // 图片候选：Gboard 风格芯片（圆角矩形底 + 圆形缩略图 + "图片"）
-                        ClipboardImageCandidateItem(
-                            file = clipboardImageFileOf?.invoke(imageItem),
-                            isSelected = index == 0,
-                            onClick = { callbacks.onCandidateSelect(index) },
-                            onLongClick = if (callbacks.onCandidateLongPress != null) {
-                                { callbacks.onCandidateLongPress(index) }
-                            } else null,
-                            containerColor = visuals.textColor.copy(alpha = 0.10f),
-                            textColor = visuals.textColor,
-                            accentColor = visuals.accentColor,
-                            dividerColor = visuals.dividerColor,
-                            selectedBackgroundColor = visuals.selectedBackgroundColor,
-                            fontSize = candidateTextSize.sp,
-                            fontFamily = candidateFontFamily,
-                        )
-                    } else {
-                        CandidateItem(
-                            text = candidate,
-                            index = index,
-                            onClick = { callbacks.onCandidateSelect(index) },
-                            onLongClick = if (callbacks.onCandidateLongPress != null) {
-                                { callbacks.onCandidateLongPress(index) }
-                            } else null,
-                            textColor = visuals.textColor,
-                            comment = if (showComments) {
-                                when (val s = state) {
-                                    is CandidateBarState.ChineseCandidates -> s.comments.getOrElse(index) { "" }
-                                    is CandidateBarState.EnglishCandidates -> s.comments.getOrElse(index) { "" }
-                                    else -> ""
-                                }
-                            } else "",
-                            isSelected = index == 0,
-                            accentColor = visuals.accentColor,
-                            selectedTextColor = visuals.selectedTextColor,
-                            selectedBackgroundColor = visuals.selectedBackgroundColor,
-                            fontSize = candidateTextSize.sp,
-                            candidateFontFamily = candidateFontFamily,
-                            commentFontFamily = commentFontFamily
-                        )
-                    }
-                }
-
-                // 仅当左侧存在打字候选时才需要分隔线；纯联想态（无打字候选）下
-                // 该竖线会孤悬列表最左缘，属多余元素。
-                // 注意：分隔线在条件内，联想词 items 必须在条件外——纯联想态
-                // displayCandidates 为空，若一并包进条件会导致联想词整个不渲染。
-                if (displayCandidates.isNotEmpty() && displayAssociation.isNotEmpty()) {
-                    item(key = "divider") {
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(20.dp)
-                                .background(visuals.dividerColor.copy(alpha = 0.5f))
-                                .padding(horizontal = 4.dp)
-                        )
-                    }
-                }
-
-                itemsIndexed(displayAssociation, key = { index, _ -> "assoc-$index" }) { index, candidate ->
+                // 一条列表装完候选与联想词：联想词就是紧跟候选的条目，不再单开一段
+                itemsIndexed(displayEntries, key = { index, _ -> index }) { index, entry ->
                     val assocState = state as? CandidateBarState.AssociationOnly
-                    CandidateItem(
-                        text = candidate,
-                        index = -1,
-                        onClick = { callbacks.onAssociationSelect?.invoke(index) },
-                        textColor = visuals.textColor,
-                        comment = displayComments.getOrElse(index) { "" },
-                        isSelected = assocState?.highlightIndex == index,
-                        accentColor = visuals.accentColor,
-                        selectedTextColor = visuals.selectedTextColor,
-                        selectedBackgroundColor = visuals.selectedBackgroundColor,
-                        fontSize = candidateTextSize.sp,
-                        candidateFontFamily = candidateFontFamily,
-                        commentFontFamily = commentFontFamily
-                    )
+                    // 联想词的起点：左侧有打字候选时插 1dp 竖线做分界（纯联想态不画，
+                    // 否则竖线孤悬在最左缘）
+                    val startsAssociation = entry.associationIndex == 0 && index > 0
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (startsAssociation) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .width(1.dp)
+                                    .height(20.dp)
+                                    .background(visuals.dividerColor.copy(alpha = 0.5f))
+                            )
+                        }
+                        val imageItem = entry.image
+                        if (imageItem != null) {
+                            // 图片候选：Gboard 风格芯片（圆角矩形底 + 圆形缩略图 + "图片"）
+                            ClipboardImageCandidateItem(
+                                file = clipboardImageFileOf?.invoke(imageItem),
+                                isSelected = entry.candidateIndex == 0,
+                                onClick = { callbacks.onCandidateSelect(entry.candidateIndex) },
+                                onLongClick = if (callbacks.onCandidateLongPress != null) {
+                                    { callbacks.onCandidateLongPress(entry.candidateIndex) }
+                                } else null,
+                                containerColor = visuals.textColor.copy(alpha = 0.10f),
+                                textColor = visuals.textColor,
+                                accentColor = visuals.accentColor,
+                                dividerColor = visuals.dividerColor,
+                                selectedBackgroundColor = visuals.selectedBackgroundColor,
+                                fontSize = candidateTextSize.sp,
+                                fontFamily = candidateFontFamily,
+                            )
+                        } else if (entry.isAssociation) {
+                            CandidateItem(
+                                text = entry.text,
+                                index = -1,
+                                onClick = {
+                                    callbacks.onAssociationSelect?.invoke(entry.associationIndex)
+                                },
+                                onLongClick = null,
+                                textColor = visuals.textColor,
+                                comment = if (assocState != null) {
+                                    assocState.comments.getOrElse(entry.associationIndex) { "" }
+                                } else "",
+                                isSelected = assocState?.highlightIndex == entry.associationIndex,
+                                accentColor = visuals.accentColor,
+                                selectedTextColor = visuals.selectedTextColor,
+                                selectedBackgroundColor = visuals.selectedBackgroundColor,
+                                fontSize = candidateTextSize.sp,
+                                candidateFontFamily = candidateFontFamily,
+                                commentFontFamily = commentFontFamily
+                            )
+                        } else {
+                            val candidateIndex = entry.candidateIndex
+                            CandidateItem(
+                                text = entry.text,
+                                index = candidateIndex,
+                                onClick = { callbacks.onCandidateSelect(candidateIndex) },
+                                onLongClick = if (callbacks.onCandidateLongPress != null) {
+                                    { callbacks.onCandidateLongPress(candidateIndex) }
+                                } else null,
+                                textColor = visuals.textColor,
+                                comment = if (showComments) {
+                                    when (val s = state) {
+                                        is CandidateBarState.ChineseCandidates -> s.comments.getOrElse(candidateIndex) { "" }
+                                        is CandidateBarState.EnglishCandidates -> s.comments.getOrElse(candidateIndex) { "" }
+                                        else -> ""
+                                    }
+                                } else "",
+                                isSelected = candidateIndex == 0,
+                                accentColor = visuals.accentColor,
+                                selectedTextColor = visuals.selectedTextColor,
+                                selectedBackgroundColor = visuals.selectedBackgroundColor,
+                                fontSize = candidateTextSize.sp,
+                                candidateFontFamily = candidateFontFamily,
+                                commentFontFamily = commentFontFamily
+                            )
+                        }
+                    }
                 }
             }
 

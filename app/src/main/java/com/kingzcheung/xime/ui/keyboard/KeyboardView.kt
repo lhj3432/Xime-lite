@@ -563,23 +563,31 @@ fun KeyboardView(
                         scaledDensity = density * fontScale
                     )
                 }
+                // 展开页只有一条流：引擎候选在前、联想词紧随其后，按字符当量一次分行。
+                // 此前联想词是列表末尾单挂的一段（自带分隔线与独立 FlexRow），与候选
+                // 分属两套排布；合并后展开页与候选栏看到的是同一份顺序
+                val assocForPage = candidateState.value.associationCandidates
                 val candidateRows = remember(
-                    allExpanded, singleCharFilter, rowWidthUnits
+                    allExpanded, singleCharFilter, rowWidthUnits, assocForPage
                 ) {
-                    ExpandedCandidatePager.flowRows(
-                        ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter),
-                        allExpanded,
-                        rowWidthUnits
-                    ).map { row ->
-                        row.map { gi ->
-                            CandidateEntry(allExpanded[gi].text, allExpanded[gi].comment, gi)
-                        }
+                    val filtered = ExpandedCandidatePager.filterIndices(allExpanded, singleCharFilter)
+                    val entries = ArrayList<CandidateEntry>(filtered.size + assocForPage.size)
+                    val units = ArrayList<Float>(filtered.size + assocForPage.size)
+                    filtered.forEach { gi ->
+                        val c = allExpanded[gi]
+                        entries += CandidateEntry(c.text, c.comment, gi)
+                        units += ExpandedCandidatePager.estimateItemUnits(c)
                     }
+                    assocForPage.forEachIndexed { index, text ->
+                        entries += CandidateEntry(text, associationIndex = index)
+                        units += ExpandedCandidatePager.estimateTextUnits(text)
+                    }
+                    ExpandedCandidatePager.flowRowsByUnits(units, rowWidthUnits)
+                        .map { row -> row.map { entries[it] } }
                 }
                 CandidatePage(
                     state = CandidatePageState(
                         candidateRows = candidateRows,
-                        associationCandidates = candidateState.value.associationCandidates.toList(),
                         backgroundColor = keyboardBgColor,
                         textColor = candidateTextColor,
                         keyBackgroundColor = keyBgColor,

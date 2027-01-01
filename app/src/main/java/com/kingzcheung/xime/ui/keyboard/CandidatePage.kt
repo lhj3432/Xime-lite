@@ -47,10 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.CornerRadius
@@ -62,7 +58,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,23 +67,28 @@ import kotlinx.coroutines.launch
 
 /**
  * 候选展开页条目：候选文本 + 拼音注释 + 跨页全局索引。
+ *
+ * @param associationIndex 联想词下标（>=0 时本条是联想词，点选走联想链路）；
+ *        键盘候选为 -1。展开页与候选栏同用一份入口列表，靠这个字段区分点选去向。
  */
 data class CandidateEntry(
     val text: String,
     val comment: String = "",
     val globalIndex: Int = -1,
-)
+    val associationIndex: Int = -1,
+) {
+    val isAssociation: Boolean get() = associationIndex >= 0
+}
 
 /**
  * 候选展开页数据。
  *
- * @param candidateRows 行分组的候选（行分组仅作展示分组）
+ * @param candidateRows 行分组的候选与联想词（同一条流式列表，行分组仅作展示分组）
  * @param keyBackgroundColor 左右两栏按键底色（键盘按键色）；[Color.Unspecified] 时
  *                          用 textColor 半透明兜底，保证单独预览时也不失形。
  */
 data class CandidatePageState(
     val candidateRows: List<List<CandidateEntry>> = emptyList(),
-    val associationCandidates: List<String> = emptyList(),
     val backgroundColor: Color,
     val textColor: Color,
     val keyBackgroundColor: Color = Color.Unspecified,
@@ -162,9 +162,6 @@ data class CandidatePageCallbacks(
 
 /** 左栏快捷符号（对齐主流输入法候选展开页的符号栏）。 */
 private val QUICK_SYMBOLS = listOf("？", "！", "……", "~")
-
-/** 性能打点开关 */
-private const val debugPerfLogging = true
 
 /**
  * 候选展开页主体（三栏）——渲染在真实候选栏正下方（候选栏的在位展开态，非 Overlay 页）：
@@ -396,7 +393,7 @@ fun CandidatePage(
             ) {
                 itemsIndexed(
                     state.candidateRows,
-                    key = { _, row -> row.first().globalIndex },
+                    key = { rowIndex, _ -> rowIndex },
                     contentType = { _, _ -> "candidateRow" }
                 ) { _, row ->
                     Row(
@@ -405,6 +402,8 @@ fun CandidatePage(
                             .height(IntrinsicSize.Min)
                     ) {
                         row.forEachIndexed { colIndex, entry ->
+                            // 条目之间一律 1dp 竖线：候选与联想词同处一条流，"联想从哪里
+                            // 开始"靠这条线自然分界，不再另起一段尾巴
                             if (colIndex > 0) {
                                 Box(
                                     modifier = Modifier
@@ -416,39 +415,22 @@ fun CandidatePage(
                             }
                             CandidatePageItem(
                                 entry = entry,
-                                onClick = { callbacks.onCandidateSelect(entry) },
-                                onLongClick = { callbacks.onCandidateLongPress?.invoke(entry) },
+                                onClick = {
+                                    // 点选去向按条目类型分流：联想词走联想链路（它的
+                                    // 索引是联想列表下标），候选走引擎全局索引
+                                    if (entry.isAssociation) {
+                                        callbacks.onAssociationSelect?.invoke(entry.associationIndex)
+                                    } else {
+                                        callbacks.onCandidateSelect(entry)
+                                    }
+                                },
+                                // 长按删除只对自造词候选有意义，联想词不参与
+                                onLongClick = if (entry.isAssociation) null else {
+                                    { callbacks.onCandidateLongPress?.invoke(entry) }
+                                },
                                 textColor = state.textColor,
                                 modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-                }
-
-                if (state.associationCandidates.isNotEmpty()) {
-                    item(key = "assoc") {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(dividerColor)
-                            )
-                            FlexRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalSpacing = 6.dp,
-                                verticalSpacing = 6.dp
-                            ) {
-                                state.associationCandidates.forEachIndexed { index, candidate ->
-                                    if (index > 0) FlexRowDivider(dividerColor)
-                                    CandidatePageItem(
-                                        entry = CandidateEntry(text = candidate),
-                                        onClick = { callbacks.onAssociationSelect?.invoke(index) },
-                                        textColor = state.textColor
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -556,8 +538,7 @@ fun CandidatePage(
 /**
  * 候选条目：候选词与拼音注释拼进同一文本（注释用次级色 + 注释字体），
  * 字号固定不缩放，超宽时省略号截断。
- * 行内条目间竖分隔线：主候选区由行 Row 摆放（条目 weight 均分宽度），
- * 联想区仍由 FlexRow 摆放。
+ * 行内条目间竖分隔线由行 Row 摆放（条目 weight 均分宽度）。
  */
 @Composable
 private fun CandidatePageItem(
@@ -617,159 +598,6 @@ private fun CandidatePageItem(
             overflow = TextOverflow.Ellipsis
         )
     }
-}
-
-/**
- * 简化 flexbox 行布局：条目先按内容宽度贪心分行（放不下自动换行），再把每行
- * 剩余宽度均分给该行所有条目拉宽，保证每行两端饱满、行尾不留空白。
- * content 中的 [FlexRowDivider] 子项被摆放在其前条目与下一条目的间隙正中，
- * 行尾条目后的分隔线不绘制。
- */
-@Composable
-private fun FlexRow(
-    modifier: Modifier = Modifier,
-    horizontalSpacing: Dp = 0.dp,
-    verticalSpacing: Dp = 0.dp,
-    content: @Composable () -> Unit,
-) {
-    Layout(content = content, modifier = modifier) { measurables, constraints ->
-        when {
-            measurables.isEmpty() -> layout(0, 0) {}
-            constraints.maxWidth == Constraints.Infinity -> {
-                // 无界宽度兜底：条目按自然尺寸线性排列，不做分行拉伸，跳过分隔线
-                val items = measurables.filter { it.layoutId != FLEX_ROW_DIVIDER_ID }
-                val placeables = items.map { it.measure(constraints) }
-                layout(placeables.sumOf { it.width }, placeables.maxOf { it.height }) {
-                    var x = 0
-                    placeables.forEach { p ->
-                        p.placeRelative(x, 0)
-                        x += p.width
-                    }
-                }
-            }
-            else -> {
-                val hSpace = horizontalSpacing.roundToPx()
-                val vSpace = verticalSpacing.roundToPx()
-                val maxWidth = constraints.maxWidth
-                val perfT0 = android.os.SystemClock.elapsedRealtime()
-
-                // 解析子项：条目 + 条目间分隔线（分隔线归属其前条目）
-                val itemMeasurables = mutableListOf<Measurable>()
-                val dividerOf = HashMap<Int, Measurable>()
-                measurables.forEach { m ->
-                    if (m.layoutId == FLEX_ROW_DIVIDER_ID) {
-                        if (itemMeasurables.isNotEmpty()) dividerOf[itemMeasurables.lastIndex] = m
-                    } else {
-                        itemMeasurables.add(m)
-                    }
-                }
-
-                // 第一遍：条目按完整单行宽度贪心分行（同一 Measurable 只允许 measure
-                // 一次，探尺寸必须走 intrinsic；须用 maxIntrinsicWidth —— min 对中文
-                // 返回约一字宽，会导致分行过多、条目被压出省略号）
-                val naturalWidths = itemMeasurables.map { it.maxIntrinsicWidth(Constraints.Infinity) }
-                val rows = mutableListOf<MutableList<Int>>()
-                var current = mutableListOf<Int>()
-                var currentWidth = 0
-                naturalWidths.forEachIndexed { index, w ->
-                    val nextWidth = if (current.isEmpty()) w else currentWidth + hSpace + w
-                    if (current.isNotEmpty() && nextWidth > maxWidth) {
-                        rows.add(current)
-                        current = mutableListOf()
-                        currentWidth = 0
-                    }
-                    current.add(index)
-                    currentWidth = if (current.size == 1) w else currentWidth + hSpace + w
-                }
-                if (current.isNotEmpty()) rows.add(current)
-
-                // 第二遍：按行测量条目（行内剩余宽度均分拉宽，余数摊给前几项凑满整行）
-                // 与行内条目间竖线（约 60% 行高，居中），每个子项仅 measure 一次
-                val rowPlacements = mutableListOf<List<Triple<Placeable, Int, Int>>>()
-                val rowHeights = mutableListOf<Int>()
-                rows.forEach { row ->
-                    val naturalSum = row.sumOf { naturalWidths[it] } + hSpace * (row.size - 1)
-                    val extra = (maxWidth - naturalSum).coerceAtLeast(0)
-                    val per = extra / row.size
-                    val remainder = extra % row.size
-                    val measured = row.mapIndexed { i, itemIdx ->
-                        val w = (naturalWidths[itemIdx] + per + if (i < remainder) 1 else 0)
-                            .coerceAtMost(maxWidth)
-                        itemIdx to itemMeasurables[itemIdx].measure(
-                            Constraints(
-                                minWidth = w,
-                                maxWidth = w,
-                                minHeight = 0,
-                                maxHeight = constraints.maxHeight
-                            )
-                        )
-                    }
-                    val rowHeight = measured.maxOf { it.second.height }
-                    val entries = mutableListOf<Triple<Placeable, Int, Int>>()
-                    var x = 0
-                    measured.forEachIndexed { i, (itemIdx, p) ->
-                        entries.add(Triple(p, x, (rowHeight - p.height) / 2))
-                        x += p.width
-                        // 行内非末尾条目之后摆放竖分隔线（行尾条目后的线不绘制）
-                        if (i < measured.lastIndex) {
-                            dividerOf[itemIdx]?.let { div ->
-                                val divHeight = (rowHeight * 0.6f).toInt().coerceAtLeast(1)
-                                val divPlaceable = div.measure(
-                                    Constraints(minHeight = divHeight, maxHeight = divHeight)
-                                )
-                                entries.add(
-                                    Triple(
-                                        divPlaceable,
-                                        x + (hSpace - divPlaceable.width) / 2,
-                                        (rowHeight - divHeight) / 2
-                                    )
-                                )
-                            }
-                        }
-                        x += hSpace
-                    }
-                    rowPlacements.add(entries)
-                    rowHeights.add(rowHeight)
-                }
-
-                val totalHeight = rowHeights.sum() +
-                    vSpace * (rowHeights.size - 1).coerceAtLeast(0)
-                if (debugPerfLogging) {
-                    val cost = android.os.SystemClock.elapsedRealtime() - perfT0
-                    if (cost > 3) {
-                        android.util.Log.d(
-                            "CandidatePerf",
-                            "FlexRow measure: items=${itemMeasurables.size} rows=${rows.size} cost=${cost}ms"
-                        )
-                    }
-                }
-                layout(maxWidth, totalHeight) {
-                    var y = 0
-                    rowPlacements.forEachIndexed { ri, entries ->
-                        entries.forEach { (p, x, entryY) -> p.placeRelative(x, y + entryY) }
-                        y += rowHeights[ri] + vSpace
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** FlexRow 条目间竖分隔线的 layoutId 标记。 */
-private const val FLEX_ROW_DIVIDER_ID = "flex_row_divider"
-
-/**
- * FlexRow 条目间竖分隔线：宽度 1dp，高度由 FlexRow 按行高的 60% 指定；
- * 位于行尾条目之后时不会被绘制。调用处约定插在每个条目之前（首个条目前不插）。
- */
-@Composable
-private fun FlexRowDivider(color: Color) {
-    Box(
-        modifier = Modifier
-            .layoutId(FLEX_ROW_DIVIDER_ID)
-            .width(1.dp)
-            .background(color)
-    )
 }
 
 /**

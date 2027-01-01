@@ -18,10 +18,17 @@ object ExpandedCandidatePager {
     fun charUnits(c: Char): Float = if (c.code > 0x2E80) 1.0f else 0.55f
 
     /** 条目估算宽度：候选词全字宽 + 注释按小字号折算 + 固定开销 */
-    fun estimateItemUnits(candidate: RimeCandidate): Float {
+    fun estimateItemUnits(candidate: RimeCandidate): Float =
+        estimateTextUnits(candidate.text, candidate.comment)
+
+    /**
+     * 纯文本条目估算宽度（联想词与键盘候选同排共用同一套当量）。
+     * 联想词没有拼音注释，[comment] 省略即可。
+     */
+    fun estimateTextUnits(text: String, comment: String = ""): Float {
         var units = ITEM_FIXED_UNITS
-        candidate.text.forEach { units += charUnits(it) }
-        candidate.comment.forEach { units += charUnits(it) * COMMENT_WIDTH_FACTOR }
+        text.forEach { units += charUnits(it) }
+        comment.forEach { units += charUnits(it) * COMMENT_WIDTH_FACTOR }
         return units
     }
 
@@ -42,11 +49,22 @@ object ExpandedCandidatePager {
         rowWidthUnits: Float,
     ): List<List<Int>> {
         if (filtered.isEmpty()) return emptyList()
+        val rows = flowRowsByUnits(filtered.map { estimateItemUnits(all[it]) }, rowWidthUnits)
+        // flowRowsByUnits 返回位置索引，这里按本次传入顺序映射回原始全局索引
+        return rows.map { row -> row.map { filtered[it] } }
+    }
+
+    /**
+     * 按"条目当量"贪心分行，返回位置索引（0..units.size-1）。
+     * 候选与联想词可以拼进同一个入口列表后一次分行——展开页只有一套流式排布，
+     * 不再给联想词单独挂一条尾巴。
+     */
+    fun flowRowsByUnits(units: List<Float>, rowWidthUnits: Float): List<List<Int>> {
+        if (units.isEmpty()) return emptyList()
         val rows = mutableListOf<List<Int>>()
         var current = mutableListOf<Int>()
         var currentUnits = 0f
-        for (index in filtered) {
-            val itemUnits = estimateItemUnits(all[index])
+        for ((index, itemUnits) in units.withIndex()) {
             val withItem = if (current.isEmpty()) itemUnits else currentUnits + itemUnits
             if (current.isNotEmpty() && withItem > rowWidthUnits) {
                 rows.add(current)
